@@ -1,13 +1,13 @@
-//! SVD file parser for RP2350
+//! SVD importer, used by `cargo xtask svd-to-yaml`.
 //!
-//! Parses the SVD XML file and extracts peripheral, register, and field definitions.
+//! Parses a CMSIS-SVD XML file into the shared register-map model.
 
 use crate::types::*;
 use anyhow::{Context, Result};
 use roxmltree::{Document, Node};
 
 /// Parse an SVD file and return all peripherals
-pub fn parse_svd(path: &std::path::Path) -> Result<SvdDevice> {
+pub fn parse_svd(path: &std::path::Path) -> Result<Device> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read SVD file: {:?}", path))?;
 
@@ -37,7 +37,7 @@ pub fn parse_svd(path: &std::path::Path) -> Result<SvdDevice> {
         }
     }
 
-    Ok(SvdDevice {
+    Ok(Device {
         name,
         description,
         peripherals,
@@ -82,8 +82,8 @@ fn parse_peripheral(node: &Node) -> Result<Peripheral> {
     Ok(Peripheral {
         name,
         description,
-        base_address,
-        derived_from,
+        base: base_address,
+        derived: derived_from,
         registers,
         interrupts,
     })
@@ -123,7 +123,7 @@ fn parse_register(node: &Node) -> Result<Register> {
         .and_then(|s| parse_number(&s))
         .unwrap_or(0);
 
-    let reset_value = child_text(node, "resetValue").and_then(|s| parse_number(&s));
+    let reset = child_text(node, "resetValue").and_then(|s| parse_number(&s));
 
     let explicit_access = child_text(node, "access").map(|s| Access::from_str(&s));
 
@@ -139,7 +139,7 @@ fn parse_register(node: &Node) -> Result<Register> {
     }
 
     // Sort fields by LSB position (highest bit first for better readability)
-    fields.sort_by_key(|b| std::cmp::Reverse(b.lsb));
+    fields.sort_by_key(|b| std::cmp::Reverse(b.bits.lsb));
 
     // Determine register access: use explicit SVD value if present,
     // otherwise infer from field access types.
@@ -152,7 +152,7 @@ fn parse_register(node: &Node) -> Result<Register> {
         name,
         description,
         offset,
-        reset_value,
+        reset,
         access,
         fields,
     })
@@ -165,13 +165,13 @@ fn parse_field(node: &Node) -> Result<Field> {
         .map(|s| clean_description(&s))
         .unwrap_or_default();
 
-    let (msb, lsb) = parse_bit_range(node)?;
+    let bits = parse_bit_range(node)?;
 
     let access = child_text(node, "access")
         .map(|s| Access::from_str(&s))
         .unwrap_or(Access::ReadWrite);
 
-    let mut enum_values = Vec::new();
+    let mut values = Vec::new();
 
     if let Some(enum_node) = node.children().find(|n| n.has_tag_name("enumeratedValues")) {
         for ev_node in enum_node
@@ -179,22 +179,21 @@ fn parse_field(node: &Node) -> Result<Field> {
             .filter(|n| n.has_tag_name("enumeratedValue"))
         {
             if let Some(ev) = parse_enum_value(&ev_node) {
-                enum_values.push(ev);
+                values.push(ev);
             }
         }
     }
 
     Ok(Field {
         name,
-        description,
-        msb,
-        lsb,
+        bits,
         access,
-        enum_values,
+        description,
+        values,
     })
 }
 
-fn parse_bit_range(node: &Node) -> Result<(u32, u32)> {
+fn parse_bit_range(node: &Node) -> Result<BitRange> {
     // Try bitRange format: [MSB:LSB]
     if let Some(range) = child_text(node, "bitRange") {
         let range = range.trim_matches(|c| c == '[' || c == ']');
@@ -202,7 +201,7 @@ fn parse_bit_range(node: &Node) -> Result<(u32, u32)> {
         if parts.len() == 2 {
             let msb = parts[0].parse().unwrap_or(31);
             let lsb = parts[1].parse().unwrap_or(0);
-            return Ok((msb, lsb));
+            return Ok(BitRange::new(msb, lsb));
         }
     }
 
@@ -214,7 +213,7 @@ fn parse_bit_range(node: &Node) -> Result<(u32, u32)> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
 
-    Ok((offset + width - 1, offset))
+    Ok(BitRange::new(offset + width - 1, offset))
 }
 
 fn parse_enum_value(node: &Node) -> Option<EnumValue> {

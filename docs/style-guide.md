@@ -14,7 +14,7 @@
 ```
 rp2350/                # 工作区根
 ├── rp2350/            # HAL：本指南的主角（手写，面向用户）
-├── rp2350-pac/        # 由 SVD 生成的 PAC（peripheral access crate，勿手改）
+├── rp2350-pac/        # 由 `RP2350.yaml` 生成的 PAC（peripheral access crate，勿手改）
 ├── rp2350-rt/         # 运行时：reset handler、栈、FPU 初始化
 ├── rp2350-boot2/      # 可选 boot2：#![no_std] 的 XIP 配置 blob + 拷到 RAM 执行的入口
 ├── rp2350-macro/      # 过程宏：#[main] #[exception] #[bind] pio_asm! ramfunc
@@ -27,7 +27,7 @@ rp2350/                # 工作区根
 
 分层原则：
 
-- **PAC 只做寄存器**：`rp2350-pac` 由 SVD 生成，提供 `RegisterBlock`、字段常量、
+- **PAC 只做寄存器**：`rp2350-pac` 由 `RP2350.yaml` 生成，提供 `RegisterBlock`、字段常量、
   访问器和 `peripheral!` 宏注入的 ZST 外设类型。HAL 不复制这些，只做语义封装。
 - **rt 只做启动**：栈初始化、`.bss` 清零、MSPLIM、FPU（CP10+CP11）使能、然后调 `main`。
 - **boot2 只做 XIP 配置**：`rp2350-boot2` 里只有位置无关的汇编 blob、寄存器常量表和
@@ -191,7 +191,7 @@ pub fn try_wait_idle(&self) -> Result<(), Error> {
 
 - **成组的配置抽成结构体**，带 `Default`（对应硬件复位值，并注明）：
   `TimingConfig`、`Format`（qspi）、`ClockConfig`（clocks builder）。
-- 复位默认值以 SVD 的 `resetValue` 为准（例如 `M0_TIMING` 复位 `0x4000_0004`
+- 复位默认值以寄存器表的 `reset` 为准（例如 `M0_TIMING` 复位 `0x4000_0004`
   → `clkdiv=4, cooldown=1`），注释里写明十六进制原值。
 - 需要多步配置的用**构建器**（`clocks::ClocksBuilder`），提供 `const fn` 链式方法。
 
@@ -256,7 +256,7 @@ cargo check -p rp2350-examples --bins
 cargo fmt -p rp2350 -- --check
 ```
 
-生成代码漂移检查（改过 SVD / 生成器后）：
+生成代码漂移检查（改过 `RP2350.yaml` / 生成器后）：
 
 ```bash
 cargo xtask gen-pac --check

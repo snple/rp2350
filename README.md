@@ -12,7 +12,7 @@
 
 - **外设覆盖**：GPIO、UART、SPI、I2C、PWM、ADC、DMA、Timer、Watchdog、TRNG、SHA-256、
   DCP、PIO、Multicore、QSPI、OTP、Clocks/PLL
-- **PAC 由 SVD 生成**：寄存器定义与 RP2350 datasheet 同步，`cargo xtask gen-pac` 一条命令重新生成
+- **PAC 由 YAML 寄存器表生成**：寄存器定义与 RP2350 datasheet 同步，`cargo xtask gen-pac` 一条命令重新生成
 - **零成本所有权模型**：每个外设由 HAL 结构体独占，`steal()` / `regs()` 留出逃生口
 - **可选 boot2**：256 字节 XIP 配置 blob，让 flash 从单比特 `03h` 读切到 quad 连续读
 - **USB 设备栈**：CDC ACM、HID（键盘/鼠标/电源设备）、GS_USB、i2c-tiny-usb、UAC 1.0
@@ -27,14 +27,14 @@
 | Crate | 说明 |
 |-------|------|
 | [`rp2350`](rp2350/) | **HAL**：唯一手写的用户接口层，每个 PAC 外设对应一个 HAL 模块 |
-| [`rp2350-pac`](rp2350-pac/) | **PAC**：由 `RP2350.svd` 生成，提供寄存器块、字段常量与访问器。勿手改 |
+| [`rp2350-pac`](rp2350-pac/) | **PAC**：由 `RP2350.yaml` 生成，提供寄存器块、字段常量与访问器。勿手改 |
 | [`rp2350-rt`](rp2350-rt/) | **运行时**：`Reset`、向量表、`link.x` / `link_ram.x`、核心寄存器与指令封装 |
 | [`rp2350-boot2`](rp2350-boot2/) | **可选 boot2**：位置无关的 XIP 配置 blob（≤ 256 字节），拷到 RAM 执行 |
 | [`rp2350-macro`](rp2350-macro/) | **过程宏**：`#[main]`、`#[exception]`、`#[bind]`、`#[ramfunc]`、`pio_asm!` |
 | [`rp2350-usb`](rp2350-usb/) | **USB 设备栈**：设备状态机、控制传输、描述符、类实现（通用核心在仓库外的 [`usb-stack`](../usb-stack/)） |
 | [`rp2350-drivers`](rp2350-drivers/) | **设备驱动**：TMC2209、步进轴、`MonotonicTimer` / `UartBus` 抽象 |
 | [`rp2350-examples`](rp2350-examples/) | 各外设的独立二进制示例 |
-| [`xtask`](xtask/) | 构建辅助（`cargo xtask gen-pac`） |
+| [`xtask`](xtask/) | 构建辅助：`cargo xtask gen-pac`（从 `RP2350.yaml` 生成 PAC）、`cargo xtask svd-to-yaml`（由厂商 SVD 重建 YAML） |
 
 依赖方向是单向的：`macro` / `rt` / `boot2` → `pac` → `rp2350` → `drivers` / `usb` → `examples`。
 
@@ -126,11 +126,11 @@ cargo build -p rp2350-examples --no-default-features \
 
 ## 重新生成 PAC
 
-`RP2350.svd` 更新后：
+`RP2350.yaml` 更新后：
 
 ```bash
 cargo xtask gen-pac            # 重新生成 rp2350-pac/src/generated
-cargo xtask gen-pac --check    # 只校验已提交的生成代码是否与 SVD 一致（CI 用）
+cargo xtask gen-pac --check    # 只校验已提交的生成代码是否与寄存器表一致（CI 用）
 ```
 
 ## 文档

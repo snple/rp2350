@@ -4,9 +4,9 @@
 //!
 //! `rp2350-rt` depends on this crate, and `rp2350-pac` depends on `rp2350-rt`, so
 //! taking a dependency on the PAC here would make the dependency graph cyclic.
-//! Every constant therefore carries the equivalent `rp2350-pac` path (or SVD field
-//! name) in its doc comment, so the two can be compared by eye when the SVD is
-//! regenerated. Addresses come from the RP2350 address map, which the PAC also
+//! Every constant therefore carries the equivalent `rp2350-pac` path (or register
+//! map field name) in its doc comment, so the two can be compared by eye when
+//! `RP2350.yaml` changes. Addresses come from the RP2350 address map, which the PAC also
 //! uses verbatim in its `peripheral!` declarations.
 
 #![allow(dead_code)]
@@ -18,7 +18,7 @@
 /// Base address of the QMI (QSPI memory interface) block.
 ///
 /// `rp2350-pac`: `rp2350_pac::QMI` — `peripheral!(QMI, qmi::RegisterBlock, 0x400d0000)`.
-/// SVD: `QMI` peripheral.
+/// Register map: `QMI` peripheral.
 pub(crate) const QMI_BASE: u32 = 0x400d_0000;
 
 /// Base address of the QSPI pad control block.

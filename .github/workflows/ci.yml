@@ -33,7 +33,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Check generated PAC is up to date with SVD
+      - name: Check generated PAC is up to date with RP2350.yaml
         run: cargo xtask gen-pac --check
 
       - name: Build embedded workspace

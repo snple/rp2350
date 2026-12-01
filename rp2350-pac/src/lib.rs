@@ -3,7 +3,7 @@
 //! This crate provides low-level access to the hardware registers of the RP2350
 //! microcontroller (Raspberry Pi Pico 2).
 //!
-//! Auto-generated from RP2350.svd - DO NOT EDIT MANUALLY
+//! Auto-generated from RP2350.yaml - DO NOT EDIT MANUALLY
 
 #![no_std]
 #![allow(non_camel_case_types)]

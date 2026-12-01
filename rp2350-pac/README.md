@@ -4,8 +4,9 @@ Peripheral Access Crate (PAC) for the RP2350 microcontroller (Raspberry Pi Pico 
 
 Every peripheral in the RP2350 datasheet is exposed as a typed register block with
 safe accessors and matching bit-field types. The code is generated from the
-RP2350 SVD file, so it tracks the register definitions of the chip rather than hand
-written copies.
+`RP2350.yaml` register map, so it tracks the register definitions of the chip
+rather than hand written copies. The YAML is the source of truth; edit it and run
+`cargo xtask gen-pac`.
 
 ## What it provides
 

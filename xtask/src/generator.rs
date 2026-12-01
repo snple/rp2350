@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 
 /// Generate all modules
-pub fn generate_all(device: &SvdDevice, output_dir: &Path) -> Result<()> {
+pub fn generate_all(device: &Device, output_dir: &Path) -> Result<()> {
     fs::create_dir_all(output_dir)?;
 
     let periph_map: HashMap<_, _> = device
@@ -32,7 +32,7 @@ pub fn generate_all(device: &SvdDevice, output_dir: &Path) -> Result<()> {
     let peripherals: Vec<_> = device
         .peripherals
         .iter()
-        .filter(|p| p.base_address.is_some())
+        .filter(|p| p.base.is_some())
         .collect();
 
     // Generate each peripheral
@@ -58,7 +58,7 @@ fn generate_mod_rs(peripherals: &[&Peripheral]) -> String {
     writeln!(out, "//!").unwrap();
     writeln!(
         out,
-        "//! Auto-generated from RP2350.svd - DO NOT EDIT MANUALLY"
+        "//! Auto-generated from RP2350.yaml - DO NOT EDIT MANUALLY"
     )
     .unwrap();
     writeln!(out).unwrap();
@@ -290,7 +290,7 @@ fn generate_mod_rs(peripherals: &[&Peripheral]) -> String {
     for periph in peripherals {
         let struct_name = periph.name.to_shouty_snake_case();
         let mod_name = periph.module_name();
-        let base_addr = periph.base_address.unwrap();
+        let base_addr = periph.base.unwrap();
 
         if !periph.description.is_empty() {
             writeln!(out, "/// {}", short_desc(&periph.description)).unwrap();
@@ -624,7 +624,7 @@ fn generate_peripheral(
     periph: &Peripheral,
     periph_map: &HashMap<&str, &Peripheral>,
 ) -> Result<String> {
-    let registers = if let Some(ref derived) = periph.derived_from {
+    let registers = if let Some(ref derived) = periph.derived {
         if let Some(base) = periph_map.get(derived.as_str()) {
             &base.registers
         } else {
@@ -641,10 +641,7 @@ fn generate_generic(periph: &Peripheral, registers: &[Register]) -> Result<Strin
     let mut out = String::new();
 
     // Check if this peripheral supports atomic aliases
-    let supports_atomic = periph
-        .base_address
-        .map(supports_atomic_aliases)
-        .unwrap_or(false);
+    let supports_atomic = periph.base.map(supports_atomic_aliases).unwrap_or(false);
 
     write_header(&mut out, periph, supports_atomic)?;
 
@@ -675,7 +672,7 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
     }
     writeln!(out, "///")?;
     writeln!(out, "/// Address offset: {:#06x}", reg.offset)?;
-    if let Some(reset_val) = reg.reset_value {
+    if let Some(reset_val) = reg.reset {
         writeln!(out, "/// Reset value: {:#010x}", reset_val)?;
     }
 
@@ -693,10 +690,10 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
                 Access::WriteOnly => "WO",
                 Access::ReadWrite => "RW",
             };
-            let bit_range = if field.lsb == field.msb {
-                format!("`[{}]`", field.lsb)
+            let bit_range = if field.bits.lsb == field.bits.msb {
+                format!("`[{}]`", field.bits.lsb)
             } else {
-                format!("`[{}:{}]`", field.msb, field.lsb)
+                format!("`[{}:{}]`", field.bits.msb, field.bits.lsb)
             };
             // First line: field name, bit range, access type
             writeln!(
@@ -769,14 +766,14 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
             writeln!(
                 out,
                 "    /// Bits `[{}:{}]`, mask `{:#010x}`",
-                field.msb,
-                field.lsb,
+                field.bits.msb,
+                field.bits.lsb,
                 field.mask()
             )?;
             writeln!(
                 out,
                 "    pub const {}_OFFSET: u32 = {};",
-                field_shouty, field.lsb
+                field_shouty, field.bits.lsb
             )?;
             writeln!(
                 out,
@@ -790,12 +787,12 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
                 writeln!(
                     out,
                     "    pub const {}: u32 = 1 << {};",
-                    field_shouty, field.lsb
+                    field_shouty, field.bits.lsb
                 )?;
             }
 
             // Enum values - generate both shifted (for direct register access) and unshifted (for xxxVal)
-            for ev in &field.enum_values {
+            for ev in &field.values {
                 let ev_name = ev.name.to_shouty_snake_case();
                 if !ev.description.is_empty() {
                     writeln!(out, "    /// {} = {}", ev.name, ev.value)?;
@@ -807,7 +804,7 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
                 writeln!(
                     out,
                     "    pub const {}_{}: u32 = {} << {};",
-                    field_shouty, ev_name, ev.value, field.lsb
+                    field_shouty, ev_name, ev.value, field.bits.lsb
                 )?;
                 // Unshifted value - for use with xxxVal's with_xxx() methods
                 writeln!(
@@ -864,10 +861,10 @@ fn write_register_struct(out: &mut String, reg: &Register, supports_atomic: bool
             };
 
             // Bit range string
-            let bit_range = if field.lsb == field.msb {
-                format!("`[{}]`", field.lsb)
+            let bit_range = if field.bits.lsb == field.bits.msb {
+                format!("`[{}]`", field.bits.lsb)
             } else {
-                format!("`[{}:{}]`", field.msb, field.lsb)
+                format!("`[{}:{}]`", field.bits.msb, field.bits.lsb)
             };
 
             // Document the field (only once, before the first method)
@@ -1129,7 +1126,7 @@ fn write_register_value_struct(out: &mut String, reg: &Register) -> Result<()> {
     // Check if any field is named "reset" to avoid method name collision
     let has_reset_field = reg.fields.iter().any(|f| f.name.to_lowercase() == "reset");
 
-    if let Some(reset_val) = reg.reset_value
+    if let Some(reset_val) = reg.reset
         && !has_reset_field
     {
         writeln!(out, "    /// Create with reset value")?;
@@ -1151,7 +1148,7 @@ fn write_register_value_struct(out: &mut String, reg: &Register) -> Result<()> {
             writeln!(
                 out,
                 "    /// Read **{}** `[{}:{}]`",
-                field.name, field.msb, field.lsb
+                field.name, field.bits.msb, field.bits.lsb
             )?;
             if !field.description.is_empty() {
                 writeln!(out, "    ///")?;
@@ -1192,7 +1189,7 @@ fn write_register_value_struct(out: &mut String, reg: &Register) -> Result<()> {
             writeln!(
                 out,
                 "    /// Set **{}** `[{}:{}]`",
-                field.name, field.msb, field.lsb
+                field.name, field.bits.msb, field.bits.lsb
             )?;
             if !field.description.is_empty() {
                 writeln!(out, "    ///")?;
@@ -1249,9 +1246,9 @@ fn write_register_value_struct(out: &mut String, reg: &Register) -> Result<()> {
     // Default impl
     writeln!(out, "impl Default for {} {{", val_name)?;
     writeln!(out, "    fn default() -> Self {{")?;
-    if reg.reset_value.is_some() && !has_reset_field {
+    if reg.reset.is_some() && !has_reset_field {
         writeln!(out, "        Self::reset_val()")?;
-    } else if let Some(reset_val) = reg.reset_value {
+    } else if let Some(reset_val) = reg.reset {
         writeln!(out, "        Self {{ bits: {:#010x} }}", reset_val)?;
     } else {
         writeln!(out, "        Self {{ bits: 0 }}")?;
@@ -1420,7 +1417,7 @@ fn write_header(out: &mut String, periph: &Peripheral, supports_atomic: bool) ->
     writeln!(out)?;
     writeln!(out, "#![allow(dead_code)]")?;
     writeln!(out)?;
-    if let Some(addr) = periph.base_address {
+    if let Some(addr) = periph.base {
         writeln!(out, "pub const BASE: u32 = {:#010x};", addr)?;
         writeln!(out)?;
     }

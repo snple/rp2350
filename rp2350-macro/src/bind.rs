@@ -7,9 +7,9 @@ use syn::{Expr, ItemFn, Token, parse_macro_input, punctuated::Punctuated};
 
 /// Valid interrupt names for `#[bind(IRQ)]`.
 ///
-/// Mirrors the `Interrupt` enum generated from `RP2350.svd` in
-/// `rp2350-pac/src/generated/mod.rs`. Keep in sync when the SVD or the PAC
-/// generator changes.
+/// Mirrors the `Interrupt` enum generated from `RP2350.yaml` in
+/// `rp2350-pac/src/generated/mod.rs`. Keep in sync when the register map or
+/// the PAC generator changes.
 const VALID_IRQS: &[&str] = &[
     "TIMER0_IRQ_0",
     "TIMER0_IRQ_1",

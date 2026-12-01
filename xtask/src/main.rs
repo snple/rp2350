@@ -3,11 +3,13 @@
 //! Run with `cargo xtask <command>`
 //!
 //! Available commands:
-//! - `gen-pac`: Generate PAC files from SVD
+//! - `gen-pac`: Generate PAC files from the YAML register map
+//! - `svd-to-yaml`: Convert a CMSIS-SVD file into the YAML register map
 
 mod generator;
 mod svd_parser;
 mod types;
+mod yaml;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -24,11 +26,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Generate PAC files from SVD
+    /// Generate PAC files from the YAML register map
     GenPac {
-        /// Path to the SVD file (default: RP2350.svd in workspace root)
+        /// Path to the YAML register map (default: RP2350.yaml in workspace root)
         #[arg(short, long)]
-        svd: Option<PathBuf>,
+        yaml: Option<PathBuf>,
 
         /// Output directory (default: rp2350-pac/src/generated)
         #[arg(short, long)]
@@ -39,10 +41,24 @@ enum Commands {
         no_check: bool,
 
         /// Only verify that the checked-in generated code is up to date with
-        /// the SVD. Generates to a temporary directory and compares; writes
-        /// nothing.
+        /// the YAML register map. Generates to a temporary directory and
+        /// compares; writes nothing.
         #[arg(long)]
         check: bool,
+    },
+
+    /// Convert a CMSIS-SVD file into the YAML register map
+    ///
+    /// The checked-in RP2350.yaml is the source of truth; this is only needed
+    /// when starting over from a vendor SVD.
+    SvdToYaml {
+        /// Path to the SVD file (default: RP2350.svd in workspace root)
+        #[arg(short, long)]
+        svd: Option<PathBuf>,
+
+        /// Output YAML path (default: RP2350.yaml in workspace root)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
 }
 
@@ -51,11 +67,12 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::GenPac {
-            svd,
+            yaml,
             output,
             no_check,
             check,
-        } => gen_pac(svd, output, no_check, check),
+        } => gen_pac(yaml, output, no_check, check),
+        Commands::SvdToYaml { svd, output } => svd_to_yaml(svd, output),
     }
 }
 
@@ -73,26 +90,24 @@ fn workspace_root() -> PathBuf {
 }
 
 fn gen_pac(
-    svd: Option<PathBuf>,
+    yaml_path: Option<PathBuf>,
     output: Option<PathBuf>,
     no_check: bool,
     check: bool,
 ) -> Result<()> {
     let root = workspace_root();
 
-    let svd_path = svd.unwrap_or_else(|| root.join("RP2350.svd"));
+    let yaml_path = yaml_path.unwrap_or_else(|| root.join("RP2350.yaml"));
     let output_path = output.unwrap_or_else(|| root.join("rp2350-pac/src/generated"));
 
-    println!("Generating PAC from: {}", svd_path.display());
+    println!("Generating PAC from: {}", yaml_path.display());
     println!("Output directory: {}", output_path.display());
 
-    // Check SVD file exists
-    if !svd_path.exists() {
-        anyhow::bail!("SVD file not found: {}", svd_path.display());
+    if !yaml_path.exists() {
+        anyhow::bail!("Register map not found: {}", yaml_path.display());
     }
 
-    // Parse SVD and generate code
-    let device = svd_parser::parse_svd(&svd_path).context("Failed to parse SVD file")?;
+    let device = yaml::load(&yaml_path)?;
 
     if check {
         if no_check {
@@ -133,9 +148,38 @@ fn gen_pac(
     Ok(())
 }
 
+fn svd_to_yaml(svd: Option<PathBuf>, output: Option<PathBuf>) -> Result<()> {
+    let root = workspace_root();
+
+    let svd_path = svd.unwrap_or_else(|| root.join("RP2350.svd"));
+    let output_path = output.unwrap_or_else(|| root.join("RP2350.yaml"));
+
+    if !svd_path.exists() {
+        anyhow::bail!("SVD file not found: {}", svd_path.display());
+    }
+
+    let device = svd_parser::parse_svd(&svd_path).context("Failed to parse SVD file")?;
+    let text = yaml::to_yaml(&device);
+    std::fs::write(&output_path, text)
+        .with_context(|| format!("Failed to write {}", output_path.display()))?;
+
+    println!(
+        "✓ Wrote {} ({} peripherals, {} registers)",
+        output_path.display(),
+        device.peripherals.len(),
+        device
+            .peripherals
+            .iter()
+            .map(|p| p.registers.len())
+            .sum::<usize>()
+    );
+
+    Ok(())
+}
+
 /// Generate the PAC into a temporary directory and compare it against the
 /// checked-in `output_path`, without writing anything. Fails if they differ.
-fn check_generated(device: &types::SvdDevice, output_path: &Path) -> Result<()> {
+fn check_generated(device: &types::Device, output_path: &Path) -> Result<()> {
     let tmp = std::env::temp_dir().join(format!("rp2350-pac-check-{}", std::process::id()));
 
     // Clean up any stale temp dir from a previous run.
@@ -149,7 +193,7 @@ fn check_generated(device: &types::SvdDevice, output_path: &Path) -> Result<()> 
     let _ = std::fs::remove_dir_all(&tmp);
     result?;
 
-    println!("✓ Generated PAC is up to date with RP2350.svd");
+    println!("✓ Generated PAC is up to date with RP2350.yaml");
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 //! RP2350 Hardware Register Definitions
 //!
-//! Auto-generated from RP2350.svd - DO NOT EDIT MANUALLY
+//! Auto-generated from RP2350.yaml - DO NOT EDIT MANUALLY
 
 #![allow(dead_code)]
 #![allow(non_camel_case_types)]
