@@ -20,7 +20,7 @@ use super::types::{
     ClkAdcAuxSrc, ClkGpOutAuxSrc, ClkHstxAuxSrc, ClkPeriAuxSrc, ClkRefAuxSrc, ClkRefSrc,
     ClkSysAuxSrc, ClkUsbAuxSrc, ClockId, DftClkSrc, FcSrc, GpOutId,
 };
-use super::xosc::{self, Xosc};
+use super::xosc::Xosc;
 use crate::reset::Resettable;
 
 /// Number of GPIO clock outputs.
@@ -1016,6 +1016,7 @@ impl Clocks {
         let saved_sys_freq = self.sys_freq();
         let saved_ref = self.ref_src;
         let saved_ref_freq = self.ref_src_freq;
+        let xosc_freq = self.xosc.freq_hz();
 
         // Move clk_sys to clk_ref, then move clk_ref onto the oscillator that
         // stays awake during dormant so the primary oscillator can sleep.
@@ -1023,7 +1024,7 @@ impl Clocks {
             // clk_ref = ROSC → ROSC sleeps; XOSC keeps clk_ref alive.
             ClkRefSrc::Rosc => {
                 self.configure_sys_from_ref();
-                self.configure_ref_src(ClkRefSrc::Xosc, xosc::XOSC_HZ);
+                self.configure_ref_src(ClkRefSrc::Xosc, xosc_freq);
                 self.power_down_plls();
                 // Safety: clk_ref has been moved to XOSC so ROSC is idle.
                 unsafe { Rosc::steal().dormant() };
@@ -1043,7 +1044,7 @@ impl Clocks {
         self.restore_plls();
         match saved_ref {
             ClkRefSrc::Rosc => self.configure_ref_src(ClkRefSrc::Rosc, rosc::ROSC_HZ),
-            ClkRefSrc::Xosc => self.configure_ref_src(ClkRefSrc::Xosc, xosc::XOSC_HZ),
+            ClkRefSrc::Xosc => self.configure_ref_src(ClkRefSrc::Xosc, xosc_freq),
             ClkRefSrc::Lposc => self.configure_ref_src(ClkRefSrc::Lposc, lposc::LPOSC_HZ),
             ClkRefSrc::Aux => self.configure_ref_aux(self.ref_aux, saved_ref_freq),
         }
