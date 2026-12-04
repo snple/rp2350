@@ -76,7 +76,7 @@
 //! ┌─────────────────────────────────────────────────────────────────┐
 //! │ 1. Boot: ROSC running (~6.5 MHz)                                │
 //! │         ↓                                                       │
-//! │ 2. Start XOSC (12 MHz external crystal)                         │
+//! │ 2. Start XOSC (12 MHz crystal or XIN clock)                     │
 //! │         ↓ wait for stable                                       │
 //! │ 3. Switch clk_ref to XOSC                                       │
 //! │         ↓                                                       │

@@ -1,9 +1,10 @@
 //! Crystal Oscillator (XOSC) HAL for RP2350
 //!
 //! This module provides a safe interface for controlling the crystal oscillator.
-//! The XOSC provides a stable clock source derived from an external crystal.
+//! The XOSC provides a stable clock source derived from an external crystal or,
+//! alternatively, from a single-ended CMOS clock driven into XIN.
 //!
-//! ## Example
+//! ## Crystal example
 //!
 //! ```ignore
 //! use rp2350::clocks::xosc::{Xosc, FrequencyRange};
@@ -23,6 +24,38 @@
 //!     // XOSC is ready to use
 //! }
 //! ```
+//!
+//! ## Active oscillator (external clock) example
+//!
+//! An active oscillator can drive XIN directly instead of a crystal:
+//!
+//! - connect the oscillator output to XIN,
+//! - leave XOUT unconnected,
+//! - remove the crystal and its load capacitors,
+//! - drive a single-ended CMOS square wave at IOVDD level, 50 MHz maximum.
+//!
+//! The PLLs require at least 5 MHz, and `clk_ref` is limited to 25 MHz; use
+//! the `clk_ref` divider when feeding a faster reference.
+//!
+//! RP2350 has no separate "XIN bypass" bit. Enabling the XOSC cell
+//! (`CTRL.ENABLE`) is what passes XIN through to the clock tree, so the
+//! datasheet's "configure the XOSC to pass through the XIN signal" means the
+//! normal enable sequence. `CTRL.FREQ_RANGE` is not required for a CMOS input
+//! (datasheet section 8.2.2), but setting it is harmless and keeps
+//! `STATUS.FREQ_RANGE` consistent.
+//!
+//! The register sequence is identical to the crystal case, so the same
+//! [`Xosc::init`] is used:
+//!
+//! ```ignore
+//! // 12 MHz active oscillator wired to XIN
+//! let xosc = Xosc::init(xosc_pac, 12_000_000);
+//! ```
+//!
+//! The BOOTSEL bootrom assumes a 12 MHz XOSC. If the external clock runs at a
+//! different frequency and USB/UART boot is required, the PLL and XOSC
+//! parameters must be programmed into OTP (`BOOTSEL_PLL_CFG` /
+//! `BOOTSEL_XOSC_CFG`).
 
 use rp2350_pac::{
     XOSC,
@@ -90,22 +123,29 @@ impl FrequencyRange {
 /// Crystal Oscillator (XOSC) peripheral wrapper
 pub struct Xosc {
     xosc: XOSC,
-    /// Crystal frequency the oscillator was initialised with (Hz).
+    /// Reference frequency the oscillator was initialised with (Hz).
     freq_hz: u32,
 }
 
 impl Xosc {
-    /// Initialize the crystal oscillator
+    /// Initialize the XOSC and wait for it to stabilize
     ///
     /// This configures the XOSC with the appropriate frequency range and startup
     /// delay, enables it, and waits for it to stabilize.
     ///
+    /// The same register sequence is used whether XIN is driven by a passive
+    /// crystal across XIN/XOUT or by a single-ended CMOS clock from an active
+    /// oscillator. For an external clock, leave XOUT unconnected and remove the
+    /// crystal and its load capacitors.
+    ///
     /// # Arguments
     /// * `xosc` - The XOSC peripheral from PAC
-    /// * `freq_hz` - The crystal frequency in Hz (typically 12 MHz for Pico 2)
+    /// * `freq_hz` - Reference frequency in Hz (1-50 MHz; typically 12 MHz for
+    ///   Pico 2; the PLLs require at least 5 MHz)
     ///
     /// # Example
     /// ```ignore
+    /// // Passive crystal or 12 MHz active oscillator on XIN
     /// let xosc = Xosc::init(xosc_pac, 12_000_000);
     /// ```
     pub fn init(xosc: XOSC, freq_hz: u32) -> Self {
@@ -118,8 +158,10 @@ impl Xosc {
         let freq_khz = freq_hz / 1000;
         let startup_delay = ((freq_khz + 128) / 256) * STARTUP_DELAY_MULTIPLIER;
 
-        // Set frequency range (this must be done before enabling)
-        // Note: write_freq_range expects the raw value (e.g., 0xaa0), not shifted
+        // Set frequency range (this must be done before enabling).
+        // Note: write_freq_range expects the raw value (e.g., 0xaa0), not shifted.
+        // The field is not required for a CMOS input, but setting it keeps
+        // STATUS_FREQ_RANGE consistent with the actual reference frequency.
         xosc.ctrl.write_freq_range(range.to_bits());
 
         // Set startup delay
@@ -155,7 +197,7 @@ impl Xosc {
         })
     }
 
-    /// The crystal frequency this oscillator was initialised with (Hz).
+    /// The reference frequency this oscillator was initialised with (Hz).
     #[inline]
     pub fn freq_hz(&self) -> u32 {
         self.freq_hz
@@ -257,7 +299,7 @@ impl Xosc {
     ///
     /// This returns the raw hardware register value, which encodes the
     /// configured frequency range (1-15 MHz, 10-30 MHz, etc.). The exact
-    /// crystal frequency is known only at [`init()`](Self::init) time.
+    /// reference frequency is known only at [`init()`](Self::init) time.
     #[inline]
     pub fn current_freq_range(&self) -> u32 {
         self.xosc.status.freq_range()
@@ -281,7 +323,7 @@ impl Xosc {
     /// Set the startup delay
     ///
     /// The delay is in units of 256 XOSC cycles. Increasing this value
-    /// provides more time for the crystal to stabilize.
+    /// provides more time for the reference to stabilize.
     ///
     /// # Arguments
     /// * `delay` - Delay value (0-8191)

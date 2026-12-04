@@ -55,15 +55,15 @@ use crate::reset::Resettable;
 ///
 /// # Default Configuration
 ///
-/// | Clock    | Frequency | Source      |
-/// |----------|-----------|-------------|
-/// | XOSC     | 12 MHz    | Crystal     |
-/// | clk_ref  | 12 MHz    | XOSC        |
-/// | clk_sys  | 150 MHz   | PLL_SYS     |
-/// | clk_peri | 150 MHz   | clk_sys     |
-/// | clk_usb  | disabled  | —           |
-/// | clk_adc  | disabled  | —           |
-/// | clk_hstx | disabled  | —           |
+/// | Clock    | Frequency | Source              |
+/// |----------|-----------|---------------------|
+/// | XOSC     | 12 MHz    | Crystal / XIN clock |
+/// | clk_ref  | 12 MHz    | XOSC                |
+/// | clk_sys  | 150 MHz   | PLL_SYS             |
+/// | clk_peri | 150 MHz   | clk_sys             |
+/// | clk_usb  | disabled  | —                   |
+/// | clk_adc  | disabled  | —                   |
+/// | clk_hstx | disabled  | —                   |
 ///
 /// # Example
 ///
@@ -84,7 +84,7 @@ use crate::reset::Resettable;
 /// ```
 #[derive(Clone)]
 pub struct ClockBuilder {
-    /// Crystal frequency in Hz (default: 12 MHz)
+    /// XOSC reference frequency in Hz (default: 12 MHz)
     xosc_freq: u32,
     /// Reference clock source (default: XOSC)
     ref_src: ClkRefSrc,
@@ -150,10 +150,15 @@ impl ClockBuilder {
     // Crystal / reference clock
     // ========================================================================
 
-    /// Set the crystal oscillator frequency in Hz (default: 12 MHz)
+    /// Set the XOSC reference frequency in Hz (default: 12 MHz)
+    ///
+    /// The reference can come from a crystal across XIN/XOUT or from an active
+    /// oscillator driving a CMOS clock into XIN; the builder does not need to
+    /// know which. See [`Xosc::init`](super::xosc::Xosc::init) for the
+    /// external-clock wiring requirements.
     ///
     /// # Note
-    /// The built-in [`PllConfig`] presets assume a 12 MHz crystal. [`build`]
+    /// The built-in [`PllConfig`] presets assume a 12 MHz reference. [`build`]
     /// panics for any other value; use the low-level [`Clocks`] API with a
     /// custom PLL configuration instead.
     ///
@@ -164,7 +169,7 @@ impl ClockBuilder {
         self
     }
 
-    /// Set the crystal oscillator frequency in MHz (convenience wrapper)
+    /// Set the XOSC reference frequency in MHz (convenience wrapper)
     pub const fn xosc_freq_mhz(mut self, mhz: u32) -> Self {
         self.xosc_freq = mhz * 1_000_000;
         self
@@ -315,7 +320,7 @@ impl ClockBuilder {
     /// # Initialisation sequence
     ///
     /// ```text
-    /// 1. Start XOSC, wait for stable
+    /// 1. Start XOSC (crystal or CMOS clock on XIN), wait for stable
     /// 2. Configure clk_ref from XOSC (12 MHz)
     /// 3. Switch clk_sys to clk_ref  ← safe intermediate state
     /// 4. Initialise PLL_SYS  (if sys_freq > 48 MHz)
@@ -332,11 +337,11 @@ impl ClockBuilder {
     /// - `peri_src` is a source whose frequency cannot be derived and
     ///   `peri_freq` was not set.
     pub fn build(self, clocks: CLOCKS, xosc: XOSC, pll_sys: PLL_SYS, pll_usb: PLL_USB) -> Clocks {
-        // The PLL presets are derived for a 12 MHz crystal; supporting other
-        // crystals would require computing PLL parameters on the fly.
+        // The PLL presets are derived for a 12 MHz reference; supporting other
+        // references would require computing PLL parameters on the fly.
         assert_eq!(
             self.xosc_freq, XOSC_HZ,
-            "ClockBuilder supports only a 12 MHz crystal (got {} Hz); use the low-level Clocks API for other crystals",
+            "ClockBuilder supports only a 12 MHz reference (crystal or external clock on XIN), got {} Hz; use the low-level Clocks API otherwise",
             self.xosc_freq
         );
 
