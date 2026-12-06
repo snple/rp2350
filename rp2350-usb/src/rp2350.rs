@@ -554,8 +554,13 @@ impl UsbBus for Rp2350Bus {
             }
         }
 
-        let len = core::cmp::min(buf.len(), ep_buf.size as usize);
-        self.dpram_mem.copy_to_buffer(ep_buf.offset, &buf[..len]);
+        // A packet longer than the endpoint buffer cannot be queued at all;
+        // truncating it would put a short packet on the wire while the caller
+        // was told the whole slice went out.
+        if buf.len() > ep_buf.size as usize {
+            return Err(UsbError::BufferOverflow);
+        }
+        self.dpram_mem.copy_to_buffer(ep_buf.offset, buf);
 
         // Toggle DATA0/DATA1.
         if addr.number() == 0 {
@@ -565,13 +570,14 @@ impl UsbBus for Rp2350Bus {
             self.ep_data_toggles[idx].store(!toggle, Ordering::SeqCst);
         }
 
-        let mut ctrl = (len as u32) | buffer_control_bits::FULL_0;
+        let len = buf.len() as u32;
+        let mut ctrl = len | buffer_control_bits::FULL_0;
         if toggle {
             ctrl |= buffer_control_bits::PID_0;
         } // DATA1
         BufferControlAccess::new(self.dpram).write_with_errata(addr, ctrl);
 
-        Ok(len)
+        Ok(len as usize)
     }
 
     fn read(&self, addr: EndpointAddress, buf: &mut [u8]) -> UsbResult<usize> {
@@ -655,9 +661,11 @@ impl UsbBus for Rp2350Bus {
         self.clear_buffer_status_bit(addr);
 
         let received = (ctrl & buffer_control_bits::LENGTH_0_MASK) as usize;
-        let len = core::cmp::min(received, buf.len());
-        self.dpram_mem
-            .copy_from_buffer(ep_buf.offset, &mut buf[..len]);
+        let fits = received <= buf.len();
+        if fits {
+            self.dpram_mem
+                .copy_from_buffer(ep_buf.offset, &mut buf[..received]);
+        }
 
         // Advance data toggle for non-EP0.
         if addr.number() != 0 {
@@ -669,16 +677,13 @@ impl UsbBus for Rp2350Bus {
         // Re-arm EP0 OUT immediately (control transfers must always be ready).
         // Re-arm non-EP0 OUT to match rp-hal / usb-device convention: after
         // read() returns Ok, the endpoint is immediately ready for the next packet.
-        {
-            let idx = if addr.number() == 0 {
-                // EP0: always DATA1 after a completed data stage.
-                let ctrl = (ep_buf.size as u32) & buffer_control_bits::LENGTH_0_MASK
-                    | buffer_control_bits::PID_0;
-                buf_ctrl.write_with_errata(addr, ctrl);
-                return Ok(len);
-            } else {
-                self.ep_index(addr)
-            };
+        if addr.number() == 0 {
+            // EP0: always DATA1 after a completed data stage.
+            let ctrl = (ep_buf.size as u32) & buffer_control_bits::LENGTH_0_MASK
+                | buffer_control_bits::PID_0;
+            buf_ctrl.write_with_errata(addr, ctrl);
+        } else {
+            let idx = self.ep_index(addr);
             let toggle = self.ep_data_toggles[idx].load(Ordering::SeqCst);
             let mut ctrl = (ep_buf.size as u32) & buffer_control_bits::LENGTH_0_MASK;
             if toggle {
@@ -687,7 +692,13 @@ impl UsbBus for Rp2350Bus {
             BufferControlAccess::new(self.dpram).write_with_errata(addr, ctrl);
         }
 
-        Ok(len)
+        // The packet had to be consumed either way: leaving it in the buffer
+        // with BUFF_STATUS set would report it to `poll` forever. Report the
+        // loss instead of handing back a silently truncated packet.
+        if !fits {
+            return Err(UsbError::BufferOverflow);
+        }
+        Ok(received)
     }
 
     fn set_stalled(&self, addr: EndpointAddress, stalled: bool) {
