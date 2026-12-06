@@ -433,14 +433,17 @@ pub fn current_core() -> crate::multicore::CoreId {
     crate::multicore::core_id()
 }
 
-/// Token proving code is running in a critical section (interrupts disabled)
+/// Token proving code is running in a critical section (interrupts disabled).
+///
+/// The lifetime ties any borrow taken through the token to the [`free`] call
+/// that created it, so a reference cannot escape the critical section.
 #[derive(Clone, Copy)]
-pub struct CriticalSection {
-    _marker: core::marker::PhantomData<*const ()>,
+pub struct CriticalSection<'a> {
+    _marker: core::marker::PhantomData<(&'a (), *const ())>,
 }
 
-impl CriticalSection {
-    /// Create a new critical section token
+impl<'a> CriticalSection<'a> {
+    /// Create a new critical section token.
     ///
     /// # Safety
     ///
@@ -453,37 +456,42 @@ impl CriticalSection {
     }
 }
 
-/// A mutual exclusion primitive for protecting shared data in interrupt handlers
+/// A cell that can only be reached from an interrupt-disabled critical section.
 ///
-/// This is similar to `std::sync::Mutex` but designed for use in interrupt
-/// handlers on single-core systems. Data can only be accessed within a
-/// critical section (with interrupts disabled).
+/// This is the common primitive used by both the RP2350 and ESP32-P4 HALs. It is
+/// deliberately not a blocking `Mutex`: access is granted by the
+/// [`CriticalSection`] token.
+///
+/// On the ESP32-P4, [`free`] only disables interrupts on the calling hart, so a
+/// `CriticalCell` there must stay on one core. On the RP2350, `free` also takes
+/// spinlock-31, so a cell shared between the two cores is serialized.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use core::cell::RefCell;
-/// use rp2350_rt::interrupt::{self, Mutex};
+/// use core::cell::Cell;
+/// use rp2350_rt::interrupt::{self, CriticalCell};
 ///
-/// static COUNTER: Mutex<RefCell<u32>> = Mutex::new(RefCell::new(0));
+/// static COUNTER: CriticalCell<Cell<u32>> = CriticalCell::new(Cell::new(0));
 ///
 /// fn main() {
 ///     interrupt::free(|cs| {
-///         *COUNTER.borrow(cs).borrow_mut() += 1;
+///         COUNTER.borrow(cs).set(COUNTER.borrow(cs).get() + 1);
 ///     });
 /// }
 /// ```
-pub struct Mutex<T> {
+pub struct CriticalCell<T> {
     data: UnsafeCell<T>,
 }
 
-// Safety: We only allow access through a CriticalSection token,
-// which proves interrupts are disabled. On a single-core system,
-// this prevents any data races.
-unsafe impl<T> Sync for Mutex<T> where T: Send {}
+// SAFETY: the only way to reach `data` is through a `CriticalSection` token,
+// which proves the caller holds the critical section. On the P4 that excludes
+// only the calling core's handlers, so a P4 cell stays on one core; on the
+// RP2350 `free`'s spinlock excludes both cores.
+unsafe impl<T> Sync for CriticalCell<T> {}
 
-impl<T> Mutex<T> {
-    /// Create a new Mutex containing the given value
+impl<T> CriticalCell<T> {
+    /// Create a new cell containing `value`.
     #[inline(always)]
     pub const fn new(value: T) -> Self {
         Self {
@@ -491,27 +499,33 @@ impl<T> Mutex<T> {
         }
     }
 
-    /// Borrow the data inside the mutex
+    /// Borrow the data immutably.
     ///
-    /// This requires a `CriticalSection` token proving that interrupts
-    /// are disabled.
+    /// Requires a [`CriticalSection`] token proving interrupts are disabled.
     #[inline(always)]
-    pub fn borrow(&self, _cs: CriticalSection) -> &T {
-        // Safety: We have a CriticalSection token, proving interrupts are
-        // disabled. On a single-core system, this means no other code can
-        // be accessing this data.
+    pub fn borrow<'a>(&'a self, _cs: CriticalSection<'a>) -> &'a T {
+        // SAFETY: see the `Sync` implementation.
         unsafe { &*self.data.get() }
     }
 
-    /// Get a raw pointer to the contained data
+    /// Mutate the data with interrupts disabled.
     ///
-    /// This is useful when you need to pass the data to C code or
-    /// perform other low-level operations.
+    /// The closure cannot leak a `&mut` out of the critical section; prefer this
+    /// over raw pointer access when mutation is needed.
+    #[inline(always)]
+    pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        free(|_| f(unsafe { &mut *self.data.get() }))
+    }
+
+    /// Get a raw pointer to the contained data.
     #[inline(always)]
     pub fn as_ptr(&self) -> *mut T {
         self.data.get()
     }
 }
+
+/// Compatibility alias for the old name of [`CriticalCell`].
+pub type Mutex<T> = CriticalCell<T>;
 
 /// Execute a closure with interrupts disabled
 ///
@@ -542,7 +556,7 @@ impl<T> Mutex<T> {
 #[inline]
 pub fn free<F, R>(f: F) -> R
 where
-    F: FnOnce(CriticalSection) -> R,
+    F: for<'a> FnOnce(CriticalSection<'a>) -> R,
 {
     // Call the low-level implementation directly; it shares the same
     // CS_NESTING counters and spinlock-31 with critical_section::Impl (when
