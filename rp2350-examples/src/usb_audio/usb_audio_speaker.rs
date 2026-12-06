@@ -37,7 +37,7 @@ use rp2350::rt::peripheral::Peripherals as CorePeripherals;
 
 use rp2350_usb::UsbBusAllocator;
 use rp2350_usb::class::UsbClass;
-use rp2350_usb::class::uac::{AudioClassBuilder, Format, StreamConfig, TerminalType};
+use rp2350_usb::class::uac1::{AudioClassBuilder, Format, StreamConfig, TerminalType};
 use rp2350_usb::device::UsbDeviceBuilder;
 use rp2350_usb::rp2350::Rp2350Bus;
 
