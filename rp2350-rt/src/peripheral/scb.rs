@@ -92,9 +92,17 @@ impl SCB {
         crate::asm::dsb();
 
         unsafe {
+            // Keep only PRIGROUP (bits 8..10); discard the rest of the read value.
+            //
+            // AIRCR bits 16..31 read back as VECTKEYSTAT (0xFA05) but must be
+            // written as VECTKEY (0x05FA). OR-ing the read value into the write
+            // makes the upper half 0xFF07, and the hardware silently ignores the
+            // whole write when the key is invalid — so SYSRESETREQ never latched
+            // and the function fell straight through to the loop below.
+            let prigroup = (*Self::PTR).aircr.read_bits() & (0b111 << 8);
             (*Self::PTR)
                 .aircr
-                .write_bits(AIRCR_VECTKEY | AIRCR_SYSRESETREQ | (*Self::PTR).aircr.read_bits());
+                .write_bits(prigroup | AIRCR_VECTKEY | AIRCR_SYSRESETREQ);
         }
 
         crate::asm::dsb();
