@@ -5,7 +5,6 @@ members = [
     "rp2350",
     "rp2350-pac",
     "rp2350-macro",
-    "rp2350-drivers",
     "rp2350-usb",
     "rp2350-rt",
     "rp2350-boot2",
@@ -15,7 +14,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/snple/rp2350.git"
 
@@ -29,12 +28,11 @@ proc-macro2 = "1.0"
 quote = "1.0"
 syn = { version = "3.0", features = ["full"] }
 pastey = "0.2"
-bitfield-struct = "0.13"
 
 # Local crates
-# rp2350 and rp2350-drivers default to no features at the workspace level;
-# each consumer (drivers/examples) explicitly forwards the chip variant and
-# other features it needs so `rp2350a` and `rp2350b` can never both be enabled.
+# rp2350 defaults to no features at the workspace level; each consumer
+# explicitly forwards the chip variant and other features it needs so
+# `rp2350a` and `rp2350b` can never both be enabled.
 #
 # The `version` next to each `path` is required by `cargo publish`: it becomes
 # the crates.io requirement in the published manifest (the `path` is dropped),
@@ -46,7 +44,6 @@ rp2350-rt = { version = "0.1.0", path = "rp2350-rt" }
 rp2350-boot2 = { version = "0.1.0", path = "rp2350-boot2", default-features = false }
 rp2350-pac = { version = "0.1.0", path = "rp2350-pac" }
 rp2350-macro = { version = "0.1.0", path = "rp2350-macro" }
-rp2350-drivers = { version = "0.1.0", path = "rp2350-drivers", default-features = false }
 rp2350-usb = { version = "0.3.0", path = "rp2350-usb", default-features = false }
 
 usb-stack = { version = "0.4.0", default-features = false }

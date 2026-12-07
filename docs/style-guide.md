@@ -19,7 +19,6 @@ rp2350/                # 工作区根
 ├── rp2350-boot2/      # 可选 boot2：#![no_std] 的 XIP 配置 blob + 拷到 RAM 执行的入口
 ├── rp2350-macro/      # 过程宏：#[main] #[exception] #[bind] pio_asm! ramfunc
 ├── rp2350-examples/   # 各外设的独立二进制示例
-├── rp2350-drivers/    # 设备驱动（TMC2209 等），自带所需总线抽象（bus::UartBus）
 ├── rp2350-usb/        # USB 设备栈（独立 crate）
 ├── docs/              # 设计/使用说明（本文件、pwm.md、usb_servo_protocol.md）
 └── xtask/             # 构建辅助
@@ -144,22 +143,20 @@ impl Qspi {
 ## 5. 驱动 trait 模式（设备驱动解耦）
 
 `rp2350` HAL **不内置** `I2cBus` / `SpiBus` / `UartBus` / `MonotonicTimer` /
-`AlarmTimer` 等抽象 trait：需要抽象时由调用者（driver crate 或最终应用）自行
-定义并实现，HAL 只提供具体外设类型。
+`AlarmTimer` 等抽象 trait：需要抽象时由**下游应用**自行定义并实现，HAL 只提供
+具体外设类型。
 
-`rp2350-drivers` 里的设备驱动（如 `tmc2209.rs`、`stepper`）不依赖具体 HAL 类型，
-而是依赖本 crate 定义或 HAL 暴露的抽象：
+这样设备驱动（TMC2209、步进轴等）就不必依赖本仓库：它们只依赖自己定义的 trait，
+下游把 trait 为 `Uart0` / `Timer1` 等具体类型实现一遍即可。典型形态：
 
-- `crate::bus::UartBus`：`write` / `read` / `read_available` / `read_raw` / `flush`。
-  已在 `rp2350-drivers::bus` 为 RP2350 的 `Uart0` / `Uart1` 及其流控变体实现，
-  因此 `tmc2209` 等驱动开箱即用；需要 mock 或其他总线时由调用者自行实现。
-- `crate::timer::MonotonicTimer` / `crate::timer::AlarmTimer`：已在
-  `rp2350-drivers::timer` 为 `Timer0` / `Timer1`（含 `Steal` 句柄）实现，
-  供 `stepper` 等需要时间源 / alarm 调度的驱动使用。
-- `rp2350::delay::DelayUs`：`delay_us(us)`，用 `&impl DelayUs` 注入延时（由 HAL 提供）。
+- `bus::UartBus`：`write` / `read` / `read_available` / `read_raw` / `flush`
+  为 `Uart0` / `Uart1` 及其流控变体实现。
+- `timer::MonotonicTimer` / `timer::AlarmTimer`：为 `Timer0` / `Timer1`
+  （含 `Steal` 句柄）实现，供需要时间源 / alarm 调度的驱动使用。
+- `rp2350::delay::DelayUs`：`delay_us(us)`，用 `&impl DelayUs` 注入延时（HAL 提供）。
 
-其他需要 `I2C` / `SPI` 抽象的调用者，可参照 `rp2350-drivers::bus` 的模式
-自行定义 trait 并为具体类型实现。
+**不要把设备驱动放进 HAL**：一个 TMC2209 驱动会把 HAL 的发布节奏、feature 组合和
+编译时间都绑上，而它对只想要 `Uart` 的用户毫无价值。驱动跟着具体项目走。
 
 ---
 

@@ -24,13 +24,12 @@ defmt = [
     "dep:defmt",
     "dep:defmt-rtt",
     "rp2350/defmt",
-    "rp2350-drivers/defmt",
     "rp2350-usb/defmt",
 ]
 # RP2350 chip variant selection (mutually exclusive). Forwarded to every
 # dependency that itself depends on rp2350 so only one variant is enabled.
-rp2350a = ["rp2350/rp2350a", "rp2350-drivers/rp2350a"]
-rp2350b = ["rp2350/rp2350b", "rp2350-drivers/rp2350b"]
+rp2350a = ["rp2350/rp2350a"]
+rp2350b = ["rp2350/rp2350b"]
 critical-section-impl = ["rp2350/critical-section-impl"]
 panic-handler = ["rp2350/panic-handler"]
 run-from-ram = ["rp2350/run-from-ram"]
@@ -43,11 +42,10 @@ boot2-w25q80 = ["rp2350/boot2-w25q80"]
 boot2-generic-03h = ["rp2350/boot2-generic-03h"]
 
 [dependencies]
-# The workspace-level `rp2350`/`rp2350-drivers` dependencies have
+# The workspace-level `rp2350` dependency has
 # `default-features = false`; the chip variant and other features are
 # forwarded explicitly above.
 rp2350.workspace = true
-rp2350-drivers.workspace = true
 rp2350-usb.workspace = true
 rp2350-rt.workspace = true
 defmt = { workspace = true, optional = true }
@@ -254,52 +252,12 @@ name = "pwm_servo"
 path = "src/pwm/pwm_servo.rs"
 
 [[bin]]
-name = "stepper_a4988"
-path = "src/stepper/stepper_a4988.rs"
-
-[[bin]]
-name = "stepper_tmc2209"
-path = "src/stepper/stepper_tmc2209.rs"
-
-[[bin]]
-name = "stepper_simple"
-path = "src/stepper/stepper_simple.rs"
-
-[[bin]]
-name = "stepper_stall_homing"
-path = "src/stepper/stepper_stall_homing.rs"
-
-[[bin]]
-name = "stepper_homing"
-path = "src/stepper/stepper_homing.rs"
-
-[[bin]]
-name = "stepper_multi_axis"
-path = "src/stepper/stepper_multi_axis.rs"
-
-[[bin]]
-name = "stepper_vactual_stall"
-path = "src/stepper/stepper_vactual_stall.rs"
-
-[[bin]]
-name = "tmc2209_uart"
-path = "src/stepper/tmc2209_uart.rs"
-
-[[bin]]
 name = "timer_delay"
 path = "src/timer/timer_delay.rs"
 
 [[bin]]
 name = "timer_interrupt"
 path = "src/timer/timer_interrupt.rs"
-
-[[bin]]
-name = "timer_monotonic"
-path = "src/timer/timer_monotonic.rs"
-
-[[bin]]
-name = "timer_alarm"
-path = "src/timer/timer_alarm.rs"
 
 [[bin]]
 name = "trng"
@@ -360,10 +318,6 @@ path = "src/usb_audio/usb_audio_speaker.rs"
 [[bin]]
 name = "usb_gs_can"
 path = "src/usb_gs_can/usb_gs_can.rs"
-
-[[bin]]
-name = "encoder_stepper"
-path = "src/encoder_switch/encoder_stepper.rs"
 
 [[bin]]
 name = "tcan4550"
