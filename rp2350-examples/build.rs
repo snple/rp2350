@@ -19,14 +19,6 @@ fn main() {
         println!("cargo:rustc-link-arg=-Tdefmt.x");
     }
 
-    // The cooperative-scheduler example puts its `TaskDef`s in
-    // `.coop_task.tasks`; `coop-task.x` (provided by the `coop-task` build
-    // script) defines the section and the `__coop_task_defs_start/end`
-    // symbols the scheduler walks.
-    if std::env::var_os("CARGO_FEATURE_COOP_TASK").is_some() {
-        println!("cargo:rustc-link-arg=-Tcoop-task.x");
-    }
-
     // The file `memory.x` is loaded by cortex-m-rt's `link.x` script
     let memory_x = include_bytes!("memory.x");
     let mut f = File::create(out.join("memory.x")).unwrap();
