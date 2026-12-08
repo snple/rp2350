@@ -111,6 +111,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "coop-task"
+version = "0.1.0"
+dependencies = [
+ "coop-task-macro",
+ "critical-section",
+]
+
+[[package]]
+name = "coop-task-macro"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "critical-section"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -262,6 +279,7 @@ version = "0.1.0"
 name = "rp2350-examples"
 version = "0.1.0"
 dependencies = [
+ "coop-task",
  "defmt",
  "defmt-rtt",
  "rp2350",

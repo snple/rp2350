@@ -38,6 +38,9 @@ run-from-ram = ["rp2350/run-from-ram"]
 # `--features boot2-generic-03h` for flash that does not support quad reads.
 # The `boot2-<part>` features imply the bare `boot2` switch.
 boot2 = ["rp2350/boot2"]
+# 协作式任务调度器示例（`src/coop_task.rs`）。启用后 build.rs 会链接
+# `coop-task.x`，该脚本提供 `.coop_task.tasks` 段的边界符号。
+coop_task = ["dep:coop-task"]
 boot2-w25q80 = ["rp2350/boot2-w25q80"]
 boot2-generic-03h = ["rp2350/boot2-generic-03h"]
 
@@ -50,6 +53,9 @@ rp2350-usb.workspace = true
 rp2350-rt.workspace = true
 defmt = { workspace = true, optional = true }
 defmt-rtt = { workspace = true, optional = true }
+# 路径依赖：同一个开发者机器上的兄弟仓库。RP2350 的 `rp2350-rt` 在启动时
+# 无条件使能 FPU 且目标是 eabihf，所以 `rp2350` port 恒定保存 `s16-s31`。
+coop-task = { path = "../../coop-task", optional = true, features = ["rp2350"] }
 
 [[bin]]
 name = "blink"
@@ -234,6 +240,11 @@ path = "src/pio/pio_encoder.rs"
 [[bin]]
 name = "pwm_input"
 path = "src/pwm/pwm_input.rs"
+
+[[bin]]
+name = "coop_task"
+path = "src/coop_task.rs"
+required-features = ["coop_task"]
 
 [[bin]]
 name = "pwm_output"
