@@ -31,11 +31,14 @@ use rp2350::CorePeripherals;
 use rp2350::Delay;
 use rp2350::Peripherals;
 use rp2350::bind;
-use rp2350::interrupt;
+use rp2350::interrupt::Spare;
 use rp2350::main;
 use rp2350::ramfunc;
 
 const CLOCK_FREQ_HZ: u32 = 12_000_000;
+
+/// 本示例用一个软中断触发标了 `#[ramfunc]` 的处理函数。
+const RAM_ISR: Spare = Spare::Irq0;
 
 // ============================================================================
 // Functions marked with #[ramfunc] are copied from flash to RAM at startup.
@@ -202,11 +205,8 @@ fn main() -> ! {
     info!("square_ram(7) = {}", square_ram(7));
 
     // --- Exercise the RAM ISR ---
-    unsafe {
-        interrupt::set_priority(interrupt::spare::SPARE_IRQ_0, 0xC0);
-        interrupt::enable(interrupt::spare::SPARE_IRQ_0);
-    }
-    interrupt::pend(interrupt::spare::SPARE_IRQ_0);
+    unsafe { RAM_ISR.init(0xC0) };
+    RAM_ISR.trigger();
     info!("SPARE_IRQ_0 enabled & pended — ram_isr should fire now");
 
     // The handler runs asynchronously, so wait for it instead of reading the
@@ -240,7 +240,7 @@ fn main() -> ! {
 
         // Every 10 iterations, print a status line and pend the RAM ISR
         if counter.is_multiple_of(10) {
-            interrupt::pend(interrupt::spare::SPARE_IRQ_0);
+            RAM_ISR.trigger();
             info!(
                 "iter={}  fib={}  sq={}  isr_cnt={}",
                 counter,

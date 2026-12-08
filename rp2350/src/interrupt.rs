@@ -345,42 +345,180 @@ pub fn in_interrupt() -> bool {
 // NOTE: PAC's `Interrupt` enum already names every IRQ by peripheral (e.g.
 // `Interrupt::TIMER0_IRQ_0`, `Interrupt::PWM_IRQ_WRAP_0`). The per-peripheral
 // alias modules that previously lived here were pure re-exports with no extra
-// value (and one had an incorrect `ALL` array), so they were removed. Only the
-// `spare` group remains, because it adds a `COUNT` constant and an `ALL`
-// array that are useful for iterating over the software-triggerable IRQs.
+// value (and one had an incorrect `ALL` array), so they were removed.
+// The software-triggered spare IRQs still need a type of their own, so that a
+// value can only ever name one of the six: [`Spare`].
 
-/// Spare/User interrupt numbers (for software-triggered tasks)
+/// The six spare (software-triggered) NVIC interrupts, `SPARE_IRQ_0..5`.
 ///
-/// RP2350 provides 6 spare interrupts that can be used as software interrupts.
-/// These are ideal for implementing deferred task execution.
-pub mod spare {
-    use super::*;
+/// RP2350 exposes six interrupt lines that are not wired to any peripheral;
+/// they can only be raised in software with [`pend`]. That makes them a good
+/// fit for deferred work / bottom halves: schedule the job from a hardware ISR
+/// or from the main loop, and run the time-consuming part here, where higher
+/// priority interrupts can still preempt it.
+///
+/// This is an enum rather than a `usize` index: there are only six legal
+/// values, so an out-of-range IRQ cannot be expressed and there is no runtime
+/// check or panic path. The variants are constants, so `Spare::Irq5` can be
+/// stored in a `const`; `Irq0` is `SPARE_IRQ_0`, and [`index`](Spare::index)
+/// can be used directly as an array index.
+///
+/// # Example
+///
+/// ```ignore
+/// use rp2350::bind;
+/// use rp2350::interrupt::Spare;
+///
+/// /// Deferred work runs at the lowest priority, so hardware interrupts such
+/// /// as USB can preempt it at any time.
+/// const JOB: Spare = Spare::Irq5;
+///
+/// #[main]
+/// fn main() -> ! {
+///     unsafe { JOB.init(240) }; // 4-bit priority, 240 = lowest
+///     // ...
+///     JOB.trigger(); // schedule one round of the bottom half
+///     // ...
+/// }
+///
+/// #[bind(SPARE_IRQ_5)]
+/// fn spare_irq_5() {
+///     // The hardware cleared the pending bit on entry, so there is no
+///     // unpend here. Do one slice of work only; if more is left, trigger
+///     // again so the main loop gets a window in between.
+/// }
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[repr(u8)]
+pub enum Spare {
+    /// `SPARE_IRQ_0`
+    Irq0 = 0,
+    /// `SPARE_IRQ_1`
+    Irq1 = 1,
+    /// `SPARE_IRQ_2`
+    Irq2 = 2,
+    /// `SPARE_IRQ_3`
+    Irq3 = 3,
+    /// `SPARE_IRQ_4`
+    Irq4 = 4,
+    /// `SPARE_IRQ_5`
+    Irq5 = 5,
+}
 
-    /// Number of available spare interrupts
+impl Spare {
+    /// Number of spare interrupts.
     pub const COUNT: usize = 6;
 
-    /// Spare SPARE_IRQ 0
-    pub const SPARE_IRQ_0: Interrupt = Interrupt::SPARE_IRQ_0;
-    /// Spare SPARE_IRQ 1
-    pub const SPARE_IRQ_1: Interrupt = Interrupt::SPARE_IRQ_1;
-    /// Spare SPARE_IRQ 2
-    pub const SPARE_IRQ_2: Interrupt = Interrupt::SPARE_IRQ_2;
-    /// Spare SPARE_IRQ 3
-    pub const SPARE_IRQ_3: Interrupt = Interrupt::SPARE_IRQ_3;
-    /// Spare SPARE_IRQ 4
-    pub const SPARE_IRQ_4: Interrupt = Interrupt::SPARE_IRQ_4;
-    /// Spare SPARE_IRQ 5
-    pub const SPARE_IRQ_5: Interrupt = Interrupt::SPARE_IRQ_5;
-
-    /// All spare interrupts
-    pub const ALL: [Interrupt; COUNT] = [
-        SPARE_IRQ_0,
-        SPARE_IRQ_1,
-        SPARE_IRQ_2,
-        SPARE_IRQ_3,
-        SPARE_IRQ_4,
-        SPARE_IRQ_5,
+    /// All spare interrupts, in ascending order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Irq0,
+        Self::Irq1,
+        Self::Irq2,
+        Self::Irq3,
+        Self::Irq4,
+        Self::Irq5,
     ];
+
+    /// The matching NVIC interrupt number.
+    ///
+    /// `const`, so it can be used wherever an `Interrupt` constant expression
+    /// is required.
+    pub const fn interrupt(self) -> Interrupt {
+        match self {
+            Self::Irq0 => Interrupt::SPARE_IRQ_0,
+            Self::Irq1 => Interrupt::SPARE_IRQ_1,
+            Self::Irq2 => Interrupt::SPARE_IRQ_2,
+            Self::Irq3 => Interrupt::SPARE_IRQ_3,
+            Self::Irq4 => Interrupt::SPARE_IRQ_4,
+            Self::Irq5 => Interrupt::SPARE_IRQ_5,
+        }
+    }
+
+    /// The index in `0..COUNT`, usable as an array index.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Recover a `Spare` from its index.
+    ///
+    /// Only needed when the index comes from run-time data (configuration,
+    /// protocol); out of range returns `None` instead of panicking.
+    pub const fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::Irq0),
+            1 => Some(Self::Irq1),
+            2 => Some(Self::Irq2),
+            3 => Some(Self::Irq3),
+            4 => Some(Self::Irq4),
+            5 => Some(Self::Irq5),
+            _ => None,
+        }
+    }
+
+    /// Set the priority, drop any stale pending bit, and enable the interrupt.
+    ///
+    /// Only the top 4 bits of `priority` are effective; use multiples of 16,
+    /// `0` being the highest and `240` the lowest. Spare interrupts do
+    /// deferred work, so they normally take a mid/low priority (128..=240) and
+    /// leave the high priorities to real hardware interrupts.
+    ///
+    /// # Safety
+    ///
+    /// Same contract as [`set_priority`]: changing a priority changes
+    /// preemption relations, so the caller must not break existing timing
+    /// assumptions. A matching `#[bind(SPARE_IRQ_n)]` handler must exist as
+    /// well, otherwise the interrupt lands in the default handler.
+    pub unsafe fn init(self, priority: u8) {
+        let irq = self.interrupt();
+        unsafe { set_priority(irq, priority) };
+        unpend(irq);
+        unsafe { enable(irq) };
+    }
+
+    /// Raise the interrupt by setting its pending bit.
+    ///
+    /// Triggering an already pending interrupt does not stack: the handler
+    /// still runs only once.
+    #[inline]
+    pub fn trigger(self) {
+        pend(self.interrupt());
+    }
+
+    /// Drop a trigger that has not been serviced yet.
+    ///
+    /// The hardware clears the pending bit when the handler is entered, so a
+    /// handler does not need this; it is for the case where work was scheduled
+    /// and then cancelled.
+    #[inline]
+    pub fn cancel(self) {
+        unpend(self.interrupt());
+    }
+
+    /// Whether a trigger is pending (scheduled but not serviced yet).
+    #[inline]
+    pub fn is_pending(self) -> bool {
+        is_pending(self.interrupt())
+    }
+
+    /// Whether the interrupt is enabled on the current core.
+    #[inline]
+    pub fn is_enabled(self) -> bool {
+        is_enabled(self.interrupt())
+    }
+}
+
+impl From<Spare> for Interrupt {
+    #[inline]
+    fn from(spare: Spare) -> Self {
+        spare.interrupt()
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for Spare {
+    fn format(&self, f: defmt::Formatter) {
+        defmt::write!(f, "Spare::Irq{}", self.index())
+    }
 }
 
 // ============================================================================

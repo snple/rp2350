@@ -13,7 +13,7 @@ use rp2350_examples::log::info;
 
 use rp2350::bind;
 use rp2350::gpio::Pins;
-use rp2350::interrupt::{self, spare};
+use rp2350::interrupt::Spare;
 use rp2350::kit::task::{Event, EventQueue};
 use rp2350::main;
 use rp2350::pac::Peripherals;
@@ -39,8 +39,7 @@ static LED_STATE: AtomicBool = AtomicBool::new(false);
 /// 高优先级任务 - LED 开启
 #[bind(SPARE_IRQ_0)]
 fn high_priority_task() {
-    // spare::clear(0);
-    interrupt::unpend(spare::SPARE_IRQ_0);
+    // 进入处理函数时 pending 位已被硬件清掉，这里不用再 unpend
     info!("High priority task running!");
     EVENTS.push(Event::new(EVT_LED_ON, 0));
 }
@@ -48,7 +47,6 @@ fn high_priority_task() {
 /// 低优先级任务 - LED 关闭
 #[bind(SPARE_IRQ_1)]
 fn low_priority_task() {
-    interrupt::unpend(spare::SPARE_IRQ_1);
     info!("Low priority task running!");
     EVENTS.push(Event::new(EVT_LED_OFF, 0));
 }
@@ -71,14 +69,11 @@ fn main() -> ! {
     let mut led = pins.pin::<25>();
     led.into_output();
 
-    // 初始化 spare IRQs：先设优先级，再 enable
-    // SPARE_IRQ_0 优先级更高（数字小），可抢占 SPARE_IRQ_1
+    // 初始化 spare IRQs：`init` 会设优先级、清 pending 并启用
+    // Irq0 优先级更高（数字小），可抢占 Irq1
     unsafe {
-        interrupt::set_priority(spare::SPARE_IRQ_0, 64);
-        interrupt::set_priority(spare::SPARE_IRQ_1, 128);
-
-        interrupt::enable(spare::SPARE_IRQ_0);
-        interrupt::enable(spare::SPARE_IRQ_1);
+        Spare::Irq0.init(64);
+        Spare::Irq1.init(128);
     }
 
     let mut counter: u32 = 0;
@@ -108,12 +103,12 @@ fn main() -> ! {
 
         if counter.is_multiple_of(1_000_000) {
             // 触发高优先级任务
-            interrupt::pend(spare::SPARE_IRQ_0);
+            Spare::Irq0.trigger();
         }
 
         if counter.is_multiple_of(2_000_000) {
             // 触发低优先级任务
-            interrupt::pend(spare::SPARE_IRQ_1);
+            Spare::Irq1.trigger();
         }
 
         // 短暂延迟

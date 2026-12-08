@@ -29,76 +29,70 @@
 //! to implement software-triggered deferred tasks.
 //!
 //! ```ignore
-//! use rp2350::interrupt::spare;
+//! use rp2350::interrupt::Spare;
 //!
-//! // initialize spare IRQ 0 with priority 200
-//! spare::init(0, 200);
+//! const TASK: Spare = Spare::Irq0;
 //!
-//! // trigger a software interrupt
-//! spare::trigger(0);
+//! // Set the priority (multiples of 16, 240 = lowest) and enable it.
+//! // This must happen before the first trigger.
+//! unsafe { TASK.init(200) };
 //!
-//! // interrupt handler
-//! #[unsafe(no_mangle)]
-//! fn SPARE_IRQ_0() {
-//!     spare::clear(0);
-//!     // handle the task
+//! // Raise it by setting the pending bit. Already-pending does not stack.
+//! TASK.trigger();
+//!
+//! // Bind the handler into the vector table; on entry the hardware has
+//! // already cleared the pending bit.
+//! #[bind(SPARE_IRQ_0)]
+//! fn spare_irq_0() {
+//!     // handle the deferred task
 //! }
 //! ```
 //!
 //! ## Complete example
 //!
 //! ```ignore
+//! use rp2350::interrupt::Spare;
 //! use rp2350::kit::task::{Event, EventQueue};
-//! use rp2350::interrupt::spare;
+//! use rp2350::{bind, main};
 //!
-//! // event definitions
 //! const EVT_BUTTON: u16 = 1;
-//! const EVT_TIMER: u16 = 2;
-//! const EVT_WORK_DONE: u16 = 3;
+//! const EVT_WORK_DONE: u16 = 2;
 //!
-//! // global event queue
+//! /// Spare IRQs only do deferred work, so they take a low priority and let
+//! /// hardware interrupts preempt them at any time.
+//! const WORK: Spare = Spare::Irq0;
+//!
 //! static EVENTS: EventQueue = EventQueue::new();
 //!
 //! #[main]
 //! fn main() -> ! {
-//!     // initialize a spare IRQ as a low-priority task
-//!     spare::init(0, 200);
+//!     unsafe { WORK.init(200) };
 //!
 //!     loop {
-//!         // handle all events
 //!         while let Some(event) = EVENTS.pop() {
 //!             match event.id {
-//!                 EVT_BUTTON => {
-//!                     // button handling, trigger background work
-//!                     spare::trigger(0);
-//!                 }
-//!                 EVT_TIMER => handle_timer(),
-//!                 EVT_WORK_DONE => on_work_done(event.data),
+//!                 // The main loop only schedules work; the long part runs
+//!                 // in the spare IRQ.
+//!                 EVT_BUTTON => WORK.trigger(),
+//!                 EVT_WORK_DONE => { /* update state from event.data */ }
 //!                 _ => {}
 //!             }
 //!         }
-//!
-//!         // power saving: wait for an interrupt
-//!         cortex_m::asm::wfi();
+//!         rp2350::rt::asm::wfi();
 //!     }
 //! }
 //!
-//! // GPIO interrupt - high priority
-//! #[unsafe(no_mangle)]
-//! fn IO_IRQ_BANK0() {
-//!     // clear interrupt flags...
-//!     EVENTS.push(Event::new(EVT_BUTTON, pin));
+//! // Hardware interrupt: high priority, only fetches data and posts an event.
+//! #[bind(IO_IRQ_BANK0)]
+//! fn io_irq_bank0() {
+//!     // clear the interrupt flags ...
+//!     EVENTS.push(Event::new(EVT_BUTTON, 0));
 //! }
 //!
-//! // Spare IRQ - low-priority background task
-//! #[unsafe(no_mangle)]
-//! fn SPARE_IRQ_0() {
-//!     spare::clear(0);
-//!
-//!     // perform the time-consuming operation
+//! // Spare IRQ: low-priority background task, reports back through the queue.
+//! #[bind(SPARE_IRQ_0)]
+//! fn spare_irq_0() {
 //!     let result = do_heavy_work();
-//!
-//!     // notify the main loop
 //!     EVENTS.push(Event::new(EVT_WORK_DONE, result));
 //! }
 //! ```
