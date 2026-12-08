@@ -39,10 +39,12 @@ jobs:
       - name: Build embedded workspace
         run: cargo build --workspace --target thumbv8m.main-none-eabihf --exclude xtask
 
-      - name: Build drivers without default features
+      - name: Build HAL without default features
         # rp2350a is required: rp2350 needs exactly one chip variant enabled,
-        # and --no-default-features alone would leave it without one.
-        run: cargo build -p rp2350-drivers --no-default-features --features rp2350a --target thumbv8m.main-none-eabihf
+        # and --no-default-features alone would leave it without one. This
+        # checks the HAL also builds without defmt, the critical-section
+        # provider and the panic handler.
+        run: cargo build -p rp2350 --no-default-features --features rp2350a --target thumbv8m.main-none-eabihf
 
       - name: Build examples for RP2350B
         # Switch chip variant: drop rp2350's default rp2350a, keep the other
