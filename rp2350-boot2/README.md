@@ -53,7 +53,7 @@ its reset handler, before `.data` is initialised:
 
 ```toml
 [dependencies]
-rp2350 = { version = "0.1", features = ["boot2-w25q80"] }
+rp2350 = { version = "0.2", features = ["boot2-w25q80"] }
 ```
 
 Calling it manually (for example from a `__pre_init` hook) also works, and is a

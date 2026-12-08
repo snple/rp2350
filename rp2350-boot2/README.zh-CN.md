@@ -46,7 +46,7 @@ RX 采样延迟，以及在支持 quad 的 flash 上使用 quad 连续读代替�
 
 ```toml
 [dependencies]
-rp2350 = { version = "0.1", features = ["boot2-w25q80"] }
+rp2350 = { version = "0.2", features = ["boot2-w25q80"] }
 ```
 
 也可以手动调用（例如从 `__pre_init` 钩子中），当 `.boot2` 没有链接任何内容时

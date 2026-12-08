@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "rp2350"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "critical-section",
  "defmt",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "rp2350-rt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rp2350-boot2",
 ]

@@ -57,7 +57,7 @@ Dependency direction:
 
 ```toml
 [dependencies]
-rp2350 = "0.1"
+rp2350 = "0.2"
 defmt = "1.2"
 defmt-rtt = "1.3"
 ```

@@ -63,7 +63,7 @@ compile error rather than a silently empty `.boot2`.
 Both are off by default. Enable one per application:
 
 ```toml
-rp2350 = { version = "0.1", features = ["boot2-w25q80"] }
+rp2350 = { version = "0.2", features = ["boot2-w25q80"] }
 ```
 
 See [`docs/boot2.md`](../docs/boot2.md) for what the blob does, the 256-byte
@@ -76,7 +76,7 @@ as the workspace blink example, add `defmt-rtt` as well:
 
 ```toml
 [dependencies]
-rp2350 = "0.1"
+rp2350 = "0.2"
 defmt = "1.2"
 defmt-rtt = "1.3"
 ```

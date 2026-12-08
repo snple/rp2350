@@ -55,7 +55,7 @@ quad 连续读（`EBh` 加 mode bits）。`boot2-generic-03h` 除 quad 切换外
 两者默认都关闭。每个应用只启用一个：
 
 ```toml
-rp2350 = { version = "0.1", features = ["boot2-w25q80"] }
+rp2350 = { version = "0.2", features = ["boot2-w25q80"] }
 ```
 
 blob 做了什么、256 字节限制以及如何验证构建，见
@@ -68,7 +68,7 @@ blob 做了什么、256 字节限制以及如何验证构建，见
 
 ```toml
 [dependencies]
-rp2350 = "0.1"
+rp2350 = "0.2"
 defmt = "1.2"
 defmt-rtt = "1.3"
 ```
