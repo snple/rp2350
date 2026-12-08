@@ -1,9 +1,10 @@
 //! Delay abstraction trait
 //!
 //! Provides a unified [`DelayUs`] trait implemented by
-//! [`crate::systick::SysTick`], [`crate::systick::Delay`],
-//! [`crate::timer::Timer0`] and [`crate::timer::Timer1`], so upper-layer code
-//! stays agnostic to the delay source.
+//! [`crate::systick::Delay`], [`crate::timer::Timer0`] and
+//! [`crate::timer::Timer1`], so upper-layer code stays agnostic to the delay
+//! source. `SysTick` itself does not implement it: the bare counter carries no
+//! clock frequency, so it cannot convert a duration into ticks.
 //!
 //! # Example
 //!
@@ -22,8 +23,8 @@
 
 /// Unified microsecond delay trait
 ///
-/// Implemented by [`crate::systick::SysTick`], [`crate::systick::Delay`],
-/// [`crate::timer::Timer0`] and [`crate::timer::Timer1`].
+/// Implemented by [`crate::systick::Delay`], [`crate::timer::Timer0`] and
+/// [`crate::timer::Timer1`].
 ///
 /// Upper-layer code can decouple from a concrete delay implementation via
 /// generics or dynamic dispatch (`&dyn DelayUs`):

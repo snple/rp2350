@@ -133,7 +133,7 @@ use core::fmt::Write as _;
 use defmt_rtt as _;
 use rp2350_examples::log::*;
 
-use rp2350::SysTick;
+use rp2350::Delay;
 use rp2350::clocks::ClockBuilder;
 use rp2350::gpio::Pins;
 use rp2350::main;
@@ -285,7 +285,7 @@ fn main() -> ! {
     let sys_clk = clocks.sys_freq();
 
     let pins = Pins::init(dp.IO_BANK0, dp.PADS_BANK0);
-    let systick = SysTick::init(cp.SYST, sys_clk);
+    let systick = Delay::init(cp.SYST, sys_clk);
 
     info!("Clocks: sys={} Hz, usb={} Hz", sys_clk, clocks.usb_freq());
 

@@ -21,7 +21,7 @@
 use defmt_rtt as _;
 use rp2350_examples::log::*;
 
-use rp2350::SysTick;
+use rp2350::Delay;
 use rp2350::clocks::ClockBuilder;
 use rp2350::main;
 use rp2350::pac::Peripherals;
@@ -77,7 +77,7 @@ fn main() -> ! {
 
     // ── Main loop ─────────────────────────────────────────────────────────────
 
-    let systick = SysTick::init(cp.SYST, SYS_CLK_HZ);
+    let systick = Delay::init(cp.SYST, SYS_CLK_HZ);
     let mut read_buf = [0u8; 64];
     let mut counter: u32 = 0;
     let mut last_send: u32 = 0;

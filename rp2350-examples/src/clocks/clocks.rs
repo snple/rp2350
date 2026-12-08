@@ -108,7 +108,7 @@ fn main() -> ! {
     info!("Delay initialized with {} Hz", clocks.sys_freq());
     info!(
         "SysTick ticks_per_us: {} (expected {})",
-        delay.systick().ticks_per_us(),
+        delay.ticks_per_us(),
         clocks.sys_freq() / 1_000_000
     );
 

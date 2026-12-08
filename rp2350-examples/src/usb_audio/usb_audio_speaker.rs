@@ -28,7 +28,7 @@
 use defmt_rtt as _;
 use rp2350_examples::log::*;
 
-use rp2350::SysTick;
+use rp2350::Delay;
 use rp2350::clocks::ClockBuilder;
 use rp2350::gpio::Pins;
 use rp2350::main;
@@ -110,7 +110,7 @@ fn main() -> ! {
     info!("USB connected, waiting for enumeration...");
 
     // ── Main loop ───────────────────────────────────────────────────────────
-    let systick = SysTick::init(cp.SYST, SYS_CLK_HZ);
+    let systick = Delay::init(cp.SYST, SYS_CLK_HZ);
     let mut audio_buf = [0u8; 192]; // 48 kHz × 2 ch × 2 bytes = 192 bytes/ms
 
     // Statistics
