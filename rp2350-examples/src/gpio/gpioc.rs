@@ -36,7 +36,7 @@ fn main() -> ! {
     let mut _out = pins.pin::<TEST_OUT>().into_output();
     let mut _in = pins.pin::<TEST_IN>().into_input();
 
-    let delay = Delay::init(core.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(core.SYST, CLOCK_FREQ_HZ);
 
     info!("=== GPIOC Comprehensive Example ===");
 

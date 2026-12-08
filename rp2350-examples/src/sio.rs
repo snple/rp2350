@@ -46,7 +46,7 @@ fn main() -> ! {
     let core_peripherals = CorePeripherals::take().unwrap();
 
     // Initialize delay
-    let delay = Delay::init(core_peripherals.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(core_peripherals.SYST, CLOCK_FREQ_HZ);
 
     // Configure GPIO 25 (LED) as SIO output through the safe GPIO API.
     let pins = Pins::init(dp.IO_BANK0, dp.PADS_BANK0);

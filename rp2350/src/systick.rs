@@ -46,6 +46,7 @@
 use core::num::NonZeroU32;
 
 use crate::Steal;
+use crate::clocks::Clocks;
 use crate::delay::DelayUs;
 use crate::time::Duration;
 use rp2350_rt::peripheral::syst::{self, SYST, SystClkSource};
@@ -196,24 +197,46 @@ pub struct Delay {
 }
 
 impl Delay {
-    /// Initialize a delay source.
+    /// Initialize a delay source, reading the clock frequency from hardware.
     ///
-    /// # Arguments
-    /// * `syst` - The SYST peripheral from `Peripherals`
-    /// * `freq_hz` - Clock frequency in Hz, normally `clocks.sys_freq()`
+    /// The frequency is decoded from the clock-tree registers by
+    /// [`Clocks::read_sys_freq`], so it reflects what the hardware is actually
+    /// doing rather than a value someone remembered to pass in. If the source
+    /// in use cannot be resolved from registers (ROSC, LPOSC, external GPIN),
+    /// the frequency tracked by `Clocks` is used instead.
     ///
     /// # Panics
     ///
-    /// Panics if `freq_hz` is zero: the tick conversion would be meaningless,
-    /// so this fails at construction instead of in the middle of a delay.
+    /// Panics if the frequency is zero or cannot be determined at all — the
+    /// tick conversion would be meaningless, so this fails at construction
+    /// instead of in the middle of a delay.
     ///
     /// # Example
     /// ```ignore
-    /// let cp = Peripherals::take().unwrap();
-    /// let delay = Delay::init(cp.SYST, 150_000_000);
+    /// let clocks = ClockBuilder::new().build(dp.CLOCKS, dp.XOSC, dp.PLL_SYS, dp.PLL_USB);
+    /// let delay = Delay::init(cp.SYST, &clocks);
     /// delay.delay_ms(500);
     /// ```
-    pub fn init(syst: SYST, freq_hz: u32) -> Self {
+    pub fn init(syst: SYST, clocks: &Clocks) -> Self {
+        let freq_hz = clocks
+            .read_sys_freq()
+            .or_else(|| Some(clocks.sys_freq()).filter(|hz| *hz > 0))
+            .expect(
+                "cannot determine clk_sys frequency: the selected clock source is not \
+                 readable from registers and no value was tracked",
+            );
+        Self::from_freq(syst, freq_hz)
+    }
+
+    /// Initialize a delay source with an explicit frequency.
+    ///
+    /// Use this when there is no [`Clocks`] instance at hand, or when the
+    /// clock tree is driven by something this HAL cannot decode.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `freq_hz` is zero.
+    pub fn from_freq(syst: SYST, freq_hz: u32) -> Self {
         let freq_hz = NonZeroU32::new(freq_hz).expect("SysTick clock frequency must be non-zero");
         Self {
             systick: SysTick::init(syst),

@@ -41,7 +41,7 @@ fn main() -> ! {
     let core_peripherals = CorePeripherals::take().unwrap();
 
     // Initialize delay (12MHz)
-    let delay = Delay::init(core_peripherals.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(core_peripherals.SYST, CLOCK_FREQ_HZ);
 
     // Get individual pins from the Pins struct
     let mut led = pins.pin::<25>();

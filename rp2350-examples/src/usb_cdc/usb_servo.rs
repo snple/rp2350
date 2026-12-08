@@ -285,7 +285,7 @@ fn main() -> ! {
     let sys_clk = clocks.sys_freq();
 
     let pins = Pins::init(dp.IO_BANK0, dp.PADS_BANK0);
-    let systick = Delay::init(cp.SYST, sys_clk);
+    let systick = Delay::init(cp.SYST, &clocks);
 
     info!("Clocks: sys={} Hz, usb={} Hz", sys_clk, clocks.usb_freq());
 

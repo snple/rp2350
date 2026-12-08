@@ -7,7 +7,7 @@
 //! let pins = Pins::init(dp.IO_BANK0, dp.PADS_BANK0);
 //! let clocks = ClockBuilder::new().build(dp.CLOCKS, dp.XOSC, dp.PLL_SYS, dp.PLL_USB);
 //! let core = CorePeripherals::take().unwrap();
-//! let delay = Delay::init(core.SYST, clocks.sys_freq());
+//! let delay = Delay::init(core.SYST, &clocks);
 //! ```
 //!
 //! This module centralizes that so examples stay short and consistent.
@@ -57,8 +57,8 @@ impl Board {
 
 /// Build a SysTick-based [`Delay`] from already-configured clocks.
 ///
-/// Uses `clocks.sys_freq()` so the delay always matches the actual system
-/// clock instead of a hard-coded constant.
+/// The frequency is read back from the clock registers, so the delay matches
+/// what the hardware is actually doing instead of a hard-coded constant.
 ///
 /// # Panics
 ///
@@ -66,5 +66,5 @@ impl Board {
 /// interrupt setup).
 pub fn init_delay(clocks: &Clocks) -> Delay {
     let core = CorePeripherals::take().unwrap();
-    Delay::init(core.SYST, clocks.sys_freq())
+    Delay::init(core.SYST, clocks)
 }

@@ -42,7 +42,7 @@ fn main() -> ! {
     let core_peripherals = CorePeripherals::take().unwrap();
 
     // Initialize SysTick-based delay
-    let delay = Delay::init(core_peripherals.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(core_peripherals.SYST, CLOCK_FREQ_HZ);
 
     let mut led_on = false;
     loop {

@@ -58,7 +58,7 @@ fn main() -> ! {
 
     // Initialize delay (requires SYST peripheral)
     let cp = CorePeripherals::take().unwrap();
-    let delay = Delay::init(cp.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(cp.SYST, CLOCK_FREQ_HZ);
 
     // Create watchdog instance to check reset reason
     let wd = Watchdog::init(unsafe { WATCHDOG::steal() });

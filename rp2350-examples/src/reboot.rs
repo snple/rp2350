@@ -42,7 +42,7 @@ const CLOCK_FREQ_HZ: u32 = 12_000_000;
 #[main]
 fn main() -> ! {
     let cp = CorePeripherals::take().unwrap();
-    let delay = Delay::init(cp.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(cp.SYST, CLOCK_FREQ_HZ);
 
     info!("Rebooting into BOOTSEL in 3 s...");
     delay.delay_ms(3000);

@@ -558,6 +558,73 @@ impl Clocks {
         self.freqs[clock.index()]
     }
 
+    /// Read the live `clk_sys` frequency back from the clock-tree registers.
+    ///
+    /// Unlike [`sys_freq`](Self::sys_freq), which returns the value this HAL
+    /// tracked when it configured the clocks, this decodes what the hardware
+    /// is actually doing: source selection, divider and PLL multipliers all
+    /// come out of `CLOCKS` / `PLL_SYS` registers. So it also reports the truth
+    /// after something outside this HAL (a bootloader, a test) changed them.
+    ///
+    /// The one quantity no register can supply is the crystal's absolute
+    /// frequency — `XOSC_CTRL.FREQ_RANGE` only encodes a range band (1–15 MHz
+    /// or 15–30 MHz). The value the oscillator was initialised with is used as
+    /// the anchor, which is the board-level constant.
+    ///
+    /// Covers the PLL_SYS, XOSC and PLL_USB sources. Returns `None` for
+    /// sources whose frequency is unknowable from registers: ROSC, LPOSC and
+    /// the external GPIN inputs.
+    pub fn read_sys_freq(&self) -> Option<u32> {
+        let src_hz = if self.clocks.clk_sys_ctrl.src() {
+            // SRC = CLK_SYS_AUX; AUXSRC picks the actual source.
+            match self.clocks.clk_sys_ctrl.auxsrc() {
+                0 => self.read_pll_sys_hz()?, // CLKSRC_PLL_SYS
+                6 => self.xosc.freq_hz(),     // CLKSRC_XOSC
+                11 => self.read_ref_hz()?,    // CLKSRC_CLK_REF
+                _ => return None,
+            }
+        } else {
+            // SRC = CLK_REF
+            self.read_ref_hz()?
+        };
+
+        let div = (self.clocks.clk_sys_div.int() << 16) | self.clocks.clk_sys_div.frac();
+        if div == 0 {
+            return None;
+        }
+        Some((src_hz as u64 * 65_536 / div as u64) as u32)
+    }
+
+    /// `clk_ref` frequency, resolved from `CLK_REF_CTRL` / `CLK_REF_DIV`.
+    fn read_ref_hz(&self) -> Option<u32> {
+        let src_hz = match self.clocks.clk_ref_ctrl.src() {
+            2 => self.xosc.freq_hz(), // SRC_XOSC_CLKSRC
+            1 => match self.clocks.clk_ref_ctrl.auxsrc() {
+                // PLL_USB is locked to 48 MHz by the USB specification.
+                0 => 48_000_000,
+                _ => return None, // GPIN0/1, OPCG
+            },
+            _ => return None, // ROSC_PH, LPOSC
+        };
+        Some(src_hz / self.clocks.clk_ref_div.int().max(1))
+    }
+
+    /// `PLL_SYS` output frequency from its programmed dividers.
+    ///
+    /// `PLL_SYS * CS.REFDIV * PRIM.POSTDIV1 * PRIM.POSTDIV2 == XOSC * FBDIV`.
+    /// The PLL reference is always XOSC on RP2350; there is no register to
+    /// select a different one.
+    fn read_pll_sys_hz(&self) -> Option<u32> {
+        let pll = unsafe { PLL_SYS::steal() };
+        let refdiv = pll.cs.refdiv().max(1) as u64;
+        let fbdiv = pll.fbdiv_int.fbdiv_int() as u64;
+        let postdiv = pll.prim.postdiv1() as u64 * pll.prim.postdiv2() as u64;
+        if fbdiv == 0 || postdiv == 0 {
+            return None;
+        }
+        Some((self.xosc.freq_hz() as u64 * fbdiv / (refdiv * postdiv)) as u32)
+    }
+
     /// Override the tracked frequency for a core clock generator
     ///
     /// Useful when the hardware was configured outside this HAL.

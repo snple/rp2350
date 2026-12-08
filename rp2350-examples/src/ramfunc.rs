@@ -223,7 +223,7 @@ fn main() -> ! {
     // --- Periodically exercise ramfunc ---
     let dp = Peripherals::take().unwrap();
     let core = CorePeripherals::take().unwrap();
-    let delay = Delay::init(core.SYST, CLOCK_FREQ_HZ);
+    let delay = Delay::from_freq(core.SYST, CLOCK_FREQ_HZ);
 
     // Also init GPIO to blink an LED via ramfunc
     let pins = rp2350::gpio::Pins::init(dp.IO_BANK0, dp.PADS_BANK0);

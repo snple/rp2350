@@ -43,8 +43,6 @@ use rp2350_usb::rp2350::Rp2350Bus;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SYS_CLK_HZ: u32 = 150_000_000;
-
 /// Supported sampling rates.
 static RATES_48K: [u32; 1] = [48000];
 
@@ -110,7 +108,7 @@ fn main() -> ! {
     info!("USB connected, waiting for enumeration...");
 
     // ── Main loop ───────────────────────────────────────────────────────────
-    let systick = Delay::init(cp.SYST, SYS_CLK_HZ);
+    let systick = Delay::init(cp.SYST, &clocks);
     let mut audio_buf = [0u8; 192]; // 48 kHz × 2 ch × 2 bytes = 192 bytes/ms
 
     // Statistics

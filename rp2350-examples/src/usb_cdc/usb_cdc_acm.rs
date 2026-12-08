@@ -33,8 +33,6 @@ use rp2350_usb::class::cdc_acm::CdcAcm;
 use rp2350_usb::device::UsbDeviceBuilder;
 use rp2350_usb::rp2350::Rp2350Bus;
 
-const SYS_CLK_HZ: u32 = 150_000_000;
-
 #[main]
 fn main() -> ! {
     info!("USB CDC Serial Example starting...");
@@ -77,7 +75,7 @@ fn main() -> ! {
 
     // ── Main loop ─────────────────────────────────────────────────────────────
 
-    let systick = Delay::init(cp.SYST, SYS_CLK_HZ);
+    let systick = Delay::init(cp.SYST, &clocks);
     let mut read_buf = [0u8; 64];
     let mut counter: u32 = 0;
     let mut last_send: u32 = 0;
