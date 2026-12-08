@@ -197,19 +197,17 @@ pub struct Delay {
 }
 
 impl Delay {
-    /// Initialize a delay source, reading the clock frequency from hardware.
+    /// Initialize a delay source from an already-configured clock tree.
     ///
-    /// The frequency is decoded from the clock-tree registers by
-    /// [`Clocks::read_sys_freq`], so it reflects what the hardware is actually
-    /// doing rather than a value someone remembered to pass in. If the source
-    /// in use cannot be resolved from registers (ROSC, LPOSC, external GPIN),
-    /// the frequency tracked by `Clocks` is used instead.
+    /// Taking `&Clocks` instead of a bare frequency means callers cannot pass
+    /// the wrong clock (the USB or peripheral one), and the delay always
+    /// matches what [`ClockBuilder`](crate::clocks::ClockBuilder) set up.
     ///
     /// # Panics
     ///
-    /// Panics if the frequency is zero or cannot be determined at all — the
-    /// tick conversion would be meaningless, so this fails at construction
-    /// instead of in the middle of a delay.
+    /// Panics if `clk_sys` is zero, which means `Clocks` was obtained without
+    /// configuring the tree — the tick conversion would be meaningless, so
+    /// this fails at construction instead of in the middle of a delay.
     ///
     /// # Example
     /// ```ignore
@@ -218,14 +216,7 @@ impl Delay {
     /// delay.delay_ms(500);
     /// ```
     pub fn init(syst: SYST, clocks: &Clocks) -> Self {
-        let freq_hz = clocks
-            .read_sys_freq()
-            .or_else(|| Some(clocks.sys_freq()).filter(|hz| *hz > 0))
-            .expect(
-                "cannot determine clk_sys frequency: the selected clock source is not \
-                 readable from registers and no value was tracked",
-            );
-        Self::from_freq(syst, freq_hz)
+        Self::from_freq(syst, clocks.sys_freq())
     }
 
     /// Initialize a delay source with an explicit frequency.
