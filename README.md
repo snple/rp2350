@@ -1,43 +1,59 @@
 # rp2350
 
-> RP2350（Raspberry Pi Pico 2 / Pico 2 W）的 Rust `no_std` 嵌入式支持：HAL、PAC、运行时、
-> boot2、过程宏、USB 设备栈与驱动。
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+> `no_std` Rust support for the RP2350 (Raspberry Pi Pico 2 / Pico 2 W): HAL, PAC,
+> runtime, boot2, procedural macros, a USB device stack and board-level examples.
 
 [![CI](https://github.com/snple/rp2350/actions/workflows/ci.yml/badge.svg)](https://github.com/snple/rp2350/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/rp2350.svg)](https://crates.io/crates/rp2350)
 [![docs.rs](https://docs.rs/rp2350/badge.svg)](https://docs.rs/rp2350)
-[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#许可证)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-## 特性
+## Features
 
-- **外设覆盖**：GPIO、UART、SPI、I2C、PWM、ADC、DMA、Timer、Watchdog、TRNG、SHA-256、
-  DCP、PIO、Multicore、QSPI、OTP、Clocks/PLL
-- **PAC 由 YAML 寄存器表生成**：寄存器定义与 RP2350 datasheet 同步，`cargo xtask gen-pac` 一条命令重新生成
-- **零成本所有权模型**：每个外设由 HAL 结构体独占，`steal()` / `regs()` 留出逃生口
-- **可选 boot2**：256 字节 XIP 配置 blob，让 flash 从单比特 `03h` 读切到 quad 连续读
-- **USB 设备栈**：CDC ACM、HID（键盘/鼠标/电源设备）、GS_USB、i2c-tiny-usb、UAC 1.0
-- **驱动**：TMC2209（UART）、通用 STEP/DIR 步进轴控制、DRV8323 / MCT8316Z 等
-- 支持 `rp2350a`（30 GPIO）与 `rp2350b`（48 GPIO）两种芯片型号
-- 81 个可运行的示例二进制，覆盖几乎所有片上外设
+- **Peripheral coverage** — GPIO/SIO, UART, SPI, I2C, PWM, ADC, DMA, timers,
+  SysTick, watchdog, TRNG, SHA-256, DCP, PIO, interpolator, multicore, QSPI/XIP,
+  OTP, power management (POWMAN / AON timer) and the clock tree.
+- **PAC generated from a YAML register map** — register definitions track the
+  RP2350 datasheet; `cargo xtask gen-pac` regenerates them in one step.
+- **Zero-cost ownership model** — every peripheral is owned by a HAL struct;
+  `steal()` and, where a driver exposes it, `regs()` are the explicit escape
+  hatches.
+- **Optional boot2** — a 256-byte XIP setup blob that switches flash from
+  single-bit `03h` reads to fast quad reads. Off by default.
+- **USB device stack** — CDC ACM, CDC NCM, HID (keyboard, mouse, power device),
+  GS_USB, i2c-tiny-usb, UAC 1.0 and UAC 2.0.
+- **Utility kit** — `StaticCell` storage and interrupt-safe event queues for
+  interrupt-driven firmware (`rp2350::kit`).
+- **Board-level examples** — 70 runnable binaries, including BLDC control
+  (DRV8323 / MCT8316Z), TCAN4550, ST7789 and TPS92201.
+- Supports both `rp2350a` (30 GPIO) and `rp2350b` (48 GPIO) chip variants.
 
-## Crate 结构
+## Crates
 
-本仓库是一个 workspace，按「只做一件事」分层：
+The repository is a workspace with one responsibility per crate:
 
-| Crate | 说明 |
-|-------|------|
-| [`rp2350`](rp2350/) | **HAL**：唯一手写的用户接口层，每个 PAC 外设对应一个 HAL 模块 |
-| [`rp2350-pac`](rp2350-pac/) | **PAC**：由 `RP2350.yaml` 生成，提供寄存器块、字段常量与访问器。勿手改 |
-| [`rp2350-rt`](rp2350-rt/) | **运行时**：`Reset`、向量表、`link.x` / `link_ram.x`、核心寄存器与指令封装 |
-| [`rp2350-boot2`](rp2350-boot2/) | **可选 boot2**：位置无关的 XIP 配置 blob（≤ 256 字节），拷到 RAM 执行 |
-| [`rp2350-macro`](rp2350-macro/) | **过程宏**：`#[main]`、`#[exception]`、`#[bind]`、`#[ramfunc]`、`pio_asm!` |
-| [`rp2350-usb`](rp2350-usb/) | **USB 设备栈**：设备状态机、控制传输、描述符、类实现（通用核心在仓库外的 [`usb-stack`](../usb-stack/)） |
-| [`rp2350-examples`](rp2350-examples/) | 各外设的独立二进制示例 |
-| [`xtask`](xtask/) | 构建辅助：`cargo xtask gen-pac`（从 `RP2350.yaml` 生成 PAC）、`cargo xtask svd-to-yaml`（由厂商 SVD 重建 YAML） |
+| Crate | Purpose |
+|-------|---------|
+| [`rp2350`](rp2350/) | **HAL**: hand-written high-level API; one module per PAC peripheral |
+| [`rp2350-pac`](rp2350-pac/) | **PAC**: generated from `RP2350.yaml`; register blocks, field constants and accessors. Do not edit by hand |
+| [`rp2350-rt`](rp2350-rt/) | **Runtime**: `Reset`, vector table, `link.x` / `link_ram.x`, core registers and instruction wrappers |
+| [`rp2350-boot2`](rp2350-boot2/) | **Optional boot2**: a position-independent XIP setup blob (≤ 256 bytes), copied to RAM and executed from there |
+| [`rp2350-macro`](rp2350-macro/) | **Procedural macros**: `#[main]`, `#[exception]`, `#[bind]`, `#[ramfunc]`, `pio_asm!` |
+| [`rp2350-usb`](rp2350-usb/) | **USB device stack**: bus driver and RP2350 classes; the MCU-independent core lives in the external [`usb-stack`](../usb-stack/) crate |
+| [`rp2350-examples`](rp2350-examples/) | Standalone example binaries |
+| [`xtask`](xtask/) | Build helpers: `cargo xtask gen-pac` (generate the PAC from `RP2350.yaml`) and `cargo xtask svd-to-yaml` (rebuild the YAML from a vendor SVD) |
 
-依赖方向是单向的：`macro` / `rt` / `boot2` → `pac` → `rp2350` → `usb` → `examples`。
+Dependency direction:
 
-## 快速开始
+- `rp2350-examples` depends on `rp2350` and `rp2350-usb`.
+- `rp2350` depends on `rp2350-pac`, `rp2350-rt` and `rp2350-macro`.
+- `rp2350-usb` depends on `rp2350-pac`, `rp2350-rt` and the external `usb-stack`.
+- `rp2350-pac` depends on `rp2350-rt` for the `InterruptNumber` implementation.
+- `rp2350-rt` optionally links `rp2350-boot2`.
+
+## Quick start
 
 ```toml
 [dependencies]
@@ -53,24 +69,23 @@ defmt-rtt = "1.3"
 use defmt::*;
 use defmt_rtt as _;
 
-use rp2350::Delay;
+use rp2350::clocks::ClockBuilder;
 use rp2350::gpio::Pins;
 use rp2350::main;
 use rp2350::pac::Peripherals;
 use rp2350::rt::peripheral::Peripherals as CorePeripherals;
 
-const CLOCK_FREQ_HZ: u32 = 150_000_000;
-
 #[main]
 fn main() -> ! {
     let dp = Peripherals::take().unwrap();
+    let clocks = ClockBuilder::new().build(dp.CLOCKS, dp.XOSC, dp.PLL_SYS, dp.PLL_USB);
     let pins = Pins::init(dp.IO_BANK0, dp.PADS_BANK0);
 
     let mut led = pins.pin::<25>();
     led.into_output();
 
     let cp = CorePeripherals::take().unwrap();
-    let delay = Delay::init(cp.SYST, CLOCK_FREQ_HZ);
+    let delay = rp2350::Delay::init(cp.SYST, &clocks);
 
     loop {
         led.toggle();
@@ -80,19 +95,24 @@ fn main() -> ! {
 }
 ```
 
-`#[main]` 会自动生成 boot ROM 需要的 `IMAGE_DEF` boot block，并清空 spinlock、使能 DCP 与
-GPIO 协处理器，因此用户代码不需要手写 `.start_block`。
+`#[main]` emits the `IMAGE_DEF` boot block the boot ROM expects, clears all
+hardware spinlocks and enables the DCP and GPIO co-processors. No hand-written
+`.start_block` is needed.
 
-自己的工程还需要三份脚手架文件，可直接从 [`rp2350-examples`](rp2350-examples/) 拷贝：
+Your own project needs three scaffolding files, which you can copy from
+[`rp2350-examples`](rp2350-examples/):
 
-- `memory.x`：flash / RAM 布局
-- `build.rs`：把 `memory.x` 放进 `OUT_DIR`、`-Tdefmt.x`
-- `.cargo/config.toml`：默认 target 与 `-Tlink.x`、`--nmagic`、`target-cpu=cortex-m33`
+- `memory.x` — flash / RAM layout
+- `build.rs` — copies `memory.x` into `OUT_DIR` and adds `-Tdefmt.x` when `defmt` is enabled
+- `.cargo/config.toml` — default target and runner; the linker flags (`-Tlink.x`,
+  `--nmagic`, `target-cpu=cortex-m33`) are defined once in the
+  [workspace `.cargo/config.toml`](.cargo/config.toml), so an independent
+  project has to add them itself
 
-## 构建与烧写示例
+## Building and flashing examples
 
-需要 `thumbv8m.main-none-eabihf` target（`rust-toolchain.toml` 已声明）与
-[`probe-rs`](https://probe.rs/)：
+You need the `thumbv8m.main-none-eabihf` target (declared in
+`rust-toolchain.toml`) and [`probe-rs`](https://probe.rs/):
 
 ```bash
 rustup target add thumbv8m.main-none-eabihf
@@ -102,50 +122,63 @@ cd rp2350-examples
 cargo run --bin blink
 ```
 
-`rp2350-examples/.cargo/config.toml` 已把 runner 配成
-`probe-rs run --chip RP235x --protocol swd`；换用 `rp2350tool` 时改那一行即可。
+`rp2350-examples/.cargo/config.toml` configures the runner as
+`probe-rs run --chip RP235x --protocol swd`; change that line to use
+`rp2350tool` instead.
 
-打开 boot2（提升 XIP 速度，默认关闭）：
+### Chip variant
 
-```bash
-cargo run --bin blink --features boot2-w25q80
-# 或不支持 quad 读的 flash：
-cargo run --bin blink --features boot2-generic-03h
-```
-
-### 芯片型号
-
-`rp2350a`（GPIO 0-29）与 `rp2350b`（GPIO 0-47）互斥，默认 `rp2350a`。切到 RP2350B 时要把
-每个特征的默认值重新显式列出，因为 `--no-default-features` 会一并关掉 `defmt` 等：
+`rp2350a` (GPIO 0-29) and `rp2350b` (GPIO 0-47) are mutually exclusive;
+`rp2350a` is the default. `--no-default-features` also turns off `defmt` and the
+other defaults, so list every feature you need explicitly when switching to
+RP2350B:
 
 ```bash
 cargo build -p rp2350-examples --no-default-features \
   --features rp2350b,defmt,critical-section-impl,panic-handler
 ```
 
-## 重新生成 PAC
+### Optional boot2
 
-`RP2350.yaml` 更新后：
+boot2 speeds up XIP; it is off by default. Enable one variant per application:
 
 ```bash
-cargo xtask gen-pac            # 重新生成 rp2350-pac/src/generated
-cargo xtask gen-pac --check    # 只校验已提交的生成代码是否与寄存器表一致（CI 用）
+cargo run --bin blink --features boot2-w25q80
+# or, for flash that cannot do quad reads:
+cargo run --bin blink --features boot2-generic-03h
 ```
 
-## 文档
+See [`docs/boot2.md`](docs/boot2.md) for what the blob changes and how to
+verify it.
 
-| 文档 | 内容 |
-|------|------|
-| [`docs/boot2.md`](docs/boot2.md) | boot2 做了什么、为什么可选、256 字节限制、如何验证 |
-| [`docs/pwm.md`](docs/pwm.md) | PWM 硬件模型，输出/输入模式的频率、占空比、测速换算 |
-| [`docs/usb_servo_protocol.md`](docs/usb_servo_protocol.md) | 双舵机控制器上位机协议 |
-| [`docs/style-guide.md`](docs/style-guide.md) | 项目设计约定：模块骨架、所有权模型、错误处理 |
-| [`rp2350/README.md`](rp2350/README.md) | HAL 的特征列表与完整示例 |
-| [`rp2350-usb/README.md`](rp2350-usb/README.md) | USB 栈的模块划分与快速上手 |
+## Regenerating the PAC
 
-各 crate 的 API 文档见 [docs.rs](https://docs.rs/rp2350)。
+After `RP2350.yaml` changes:
 
-## 开发
+```bash
+cargo xtask gen-pac            # regenerate rp2350-pac/src/generated
+cargo xtask gen-pac --check    # verify the committed output matches the register map (used by CI)
+```
+
+## Documentation
+
+| Document | Contents |
+|----------|----------|
+| [`docs/boot2.md`](docs/boot2.md) | What boot2 does, why it is optional, the 256-byte limit, how to verify it |
+| [`docs/pwm.md`](docs/pwm.md) | PWM hardware model: frequency, duty cycle and tachometer math for output/input modes |
+| [`docs/usb_servo_protocol.md`](docs/usb_servo_protocol.md) | Host protocol for the two-servo USB controller |
+| [`docs/style-guide.md`](docs/style-guide.md) | Project conventions: module skeleton, ownership model, error handling |
+| [`rp2350/README.md`](rp2350/README.md) | HAL feature list and a complete example |
+| [`rp2350-pac/README.md`](rp2350-pac/README.md) | What the PAC provides and how it is generated |
+| [`rp2350-rt/README.md`](rp2350-rt/README.md) | Startup sequence, features and linker scripts |
+| [`rp2350-boot2/README.md`](rp2350-boot2/README.md) | boot2 variants and their feature flags |
+| [`rp2350-macro/README.md`](rp2350-macro/README.md) | The procedural macros |
+| [`rp2350-usb/README.md`](rp2350-usb/README.md) | USB stack layout and class usage |
+
+Each README also has a Chinese translation (`README.zh-CN.md` in the same
+directory). API documentation is on [docs.rs](https://docs.rs/rp2350).
+
+## Development
 
 ```bash
 cargo fmt --all -- --check
@@ -154,12 +187,12 @@ cargo clippy --workspace --target thumbv8m.main-none-eabihf --exclude xtask -- -
 cargo clippy -p xtask -- -D warnings
 ```
 
-CI 还会额外校验 `cargo xtask gen-pac --check`、drivers 的 `--no-default-features` 构建，
-以及 RP2350B 变体的完整构建，见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+CI additionally runs `cargo xtask gen-pac --check` and builds the examples for
+the RP2350B variant; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-## 许可证
+## License
 
-本项目采用 MIT 或 Apache-2.0 双许可，二选一：
+Licensed under either of MIT or Apache-2.0, at your option:
 
 - [LICENSE-MIT](LICENSE-MIT)
 - [LICENSE-APACHE](LICENSE-APACHE)
