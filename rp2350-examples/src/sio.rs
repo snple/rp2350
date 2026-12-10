@@ -14,10 +14,12 @@
 #[cfg(feature = "defmt")]
 use defmt_rtt as _;
 use rp2350::gpio::{self, Pins};
+use rp2350::interp;
 use rp2350::main;
+use rp2350::multicore::spinlock::Spinlock;
 use rp2350::pac::Peripherals;
 use rp2350::rt::peripheral::Peripherals as CorePeripherals;
-use rp2350::sio::{Sio, Spinlock};
+use rp2350::sio;
 use rp2350::systick::Delay;
 use rp2350_examples::log::*;
 
@@ -35,11 +37,8 @@ fn main() -> ! {
     // Take device peripherals
     let dp = Peripherals::take().unwrap();
 
-    // Get SIO instance
-    let sio = unsafe { Sio::steal() };
-
     // Print core ID
-    let core_id = sio.core_id();
+    let core_id = sio::core_id();
     info!("Running on core {}", core_id);
 
     // Take core peripherals for Delay
@@ -68,17 +67,17 @@ fn main() -> ! {
 
     info!("Testing interpolator 0 (byte extraction)...");
     {
-        let interp = sio.interp0();
+        let interp = interp::interp0();
         // Configure for simple shift-and-mask
         // Extract bits 8-15 (second byte) from a 32-bit value
         interp.config_lane0(8, 0, 7, false); // shift=8, mask bits 0-7, unsigned
 
         // Set up accumulators
-        interp.set_accum0(0x12345678);
+        interp.lane0().set_accumulator(0x12345678);
         interp.set_base0(0);
 
         // Read result
-        let result = interp.peek_lane0();
+        let result = interp.lane0().peek();
         info!("  Input: 0x{:08x}", 0x12345678u32);
         info!("  Extracted byte (bits 8-15): 0x{:02x}", result);
         // Expected: 0x56 (the second byte)
@@ -87,7 +86,7 @@ fn main() -> ! {
     // Demonstrate interpolator for simple accumulator addition
     info!("Testing interpolator 0 (accumulator with base)...");
     {
-        let interp = sio.interp0();
+        let interp = interp::interp0();
 
         // Configure lane0: shift=0, mask all 32 bits (lsb=0, msb=31)
         // This passes accum0 through unchanged
@@ -107,11 +106,11 @@ fn main() -> ! {
         interp.set_base0(0x2000_0000); // Base address
         interp.set_base1(0);
         interp.set_base2(0);
-        interp.set_accum1(0);
+        interp.lane1().set_accumulator(0);
 
         for i in 0u32..5 {
-            interp.set_accum0(i * 4); // Index * 4 for word access
-            let result = interp.peek_lane0();
+            interp.lane0().set_accumulator(i * 4); // Index * 4 for word access
+            let result = interp.lane0().peek();
             info!(
                 "  base0 + accum0: 0x{:08x} + {} = 0x{:08x}",
                 0x2000_0000u32,

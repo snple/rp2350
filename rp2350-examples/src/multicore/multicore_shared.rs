@@ -104,9 +104,9 @@ use rp2350_examples::log::*;
 
 use rp2350::clocks::ClockBuilder;
 use rp2350::main;
-use rp2350::multicore::{self, Fifo, Multicore, Stack};
+use rp2350::multicore::spinlock::Spinlock;
+use rp2350::multicore::{self, Multicore, Stack};
 use rp2350::pac::Peripherals;
-use rp2350::sio::Spinlock;
 use rp2350::timer::Timer0; // ============================================================================
 // Core 1 栈 — 静态分配, 8 字节对齐
 // ============================================================================
@@ -161,20 +161,18 @@ const MSG_STOP: u32 = 0xFFFF_FFFF;
 ///
 /// 注意: **不使用 defmt 日志**, 所有输出通过 FIFO 发回 Core 0
 fn core1_main() -> ! {
-    let fifo = unsafe { Fifo::steal() };
-
     // --- 握手: 等待 Core 0 的启动确认 ---
-    let handshake = fifo.read();
-    fifo.write(handshake); // 回弹确认
+    let handshake = multicore::fifo::read();
+    multicore::fifo::write(handshake); // 回弹确认
 
     loop {
         // 等待来自 Core 0 的消息
-        let msg = fifo.read();
+        let msg = multicore::fifo::read();
 
         if msg == MSG_STOP {
             // 收到停止信号 — 进入低功耗等待
             // 发回确认
-            fifo.write(MSG_STOP);
+            multicore::fifo::write(MSG_STOP);
             loop {
                 rp2350_rt::asm::wfe();
             }
@@ -197,7 +195,7 @@ fn core1_main() -> ! {
         ATOMIC_COUNTER.fetch_add(1, Ordering::Relaxed);
 
         // --- 返回计算结果 ---
-        fifo.write(result);
+        multicore::fifo::write(result);
     }
 }
 
@@ -224,8 +222,7 @@ fn main() -> ! {
     // ------------------------------------------------------------------
     info!("[Core 0] Preparing to launch Core 1...");
 
-    let fifo = unsafe { Fifo::steal() };
-    fifo.drain(); // 清空残留数据
+    multicore::fifo::drain(); // 清空残留数据
 
     let mut mc = Multicore::init(dp.PSM, dp.PPB);
 
@@ -241,8 +238,8 @@ fn main() -> ! {
     // 3. 握手验证
     // ------------------------------------------------------------------
     const HANDSHAKE: u32 = 0xCAFE_BABE;
-    fifo.write(HANDSHAKE);
-    let response = fifo.read();
+    multicore::fifo::write(HANDSHAKE);
+    let response = multicore::fifo::read();
 
     if response == HANDSHAKE {
         info!("[Core 0] Handshake OK ({:#010x})", HANDSHAKE);
@@ -265,8 +262,8 @@ fn main() -> ! {
     info!("--- Demo 1: FIFO Request/Response (N → N²) ---");
     {
         for n in 1u32..=10 {
-            fifo.write(n);
-            let result = fifo.read();
+            multicore::fifo::write(n);
+            let result = multicore::fifo::read();
             info!("  {}² = {} (received from Core 1)", n, result);
         }
     }
@@ -297,8 +294,8 @@ fn main() -> ! {
         // Core 0 也每次在 Spinlock 下更新
         for n in 1u32..=20 {
             // 通过 FIFO 让 Core 1 计算并更新共享数据
-            fifo.write(n);
-            let _result = fifo.read(); // 等待 Core 1 完成
+            multicore::fifo::write(n);
+            let _result = multicore::fifo::read(); // 等待 Core 1 完成
 
             // Core 0 也在 Spinlock 保护下更新 (模拟双核竞争写)
             {
@@ -367,8 +364,8 @@ fn main() -> ! {
 
             // 每次都发 FIFO 消息触发 Core 1 也递增
             // (Core 1 在处理每个 FIFO 消息时都会 fetch_add(1))
-            fifo.write(1); // 数值不重要, 只是触发 Core 1 工作
-            let _ = fifo.read();
+            multicore::fifo::write(1); // 数值不重要, 只是触发 Core 1 工作
+            let _ = multicore::fifo::read();
         }
 
         let final_val = ATOMIC_COUNTER.load(Ordering::Relaxed);
@@ -400,8 +397,8 @@ fn main() -> ! {
         let start = timer.time_us();
 
         for n in 0..rounds {
-            fifo.write(n + 1);
-            let _ = fifo.read();
+            multicore::fifo::write(n + 1);
+            let _ = multicore::fifo::read();
         }
 
         let elapsed = timer.time_us() - start;
@@ -442,8 +439,8 @@ fn main() -> ! {
     // ------------------------------------------------------------------
     info!("");
     info!("[Core 0] Sending stop signal to Core 1...");
-    fifo.write(MSG_STOP);
-    let ack = fifo.read();
+    multicore::fifo::write(MSG_STOP);
+    let ack = multicore::fifo::read();
     if ack == MSG_STOP {
         info!("[Core 0] Core 1 acknowledged stop");
     }

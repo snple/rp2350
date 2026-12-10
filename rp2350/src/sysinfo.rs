@@ -13,24 +13,18 @@
 //! ## Example
 //!
 //! ```ignore
-//! use rp2350::sysinfo::{Platform, Sysinfo};
-//! use rp2350_pac::SYSINFO;
-//!
-//! let sysinfo_pac = unsafe { SYSINFO::steal() };
-//! let sysinfo = Sysinfo::init(sysinfo_pac);
+//! use rp2350::sysinfo::{self, Platform};
 //!
 //! // Get chip ID information
-//! let chip_id = sysinfo.chip_id();
-//! let part = sysinfo.part();
-//! let revision = sysinfo.revision();
+//! let chip_id = sysinfo::chip_id();
+//! let part = sysinfo::part();
+//! let revision = sysinfo::revision();
 //!
 //! // Check platform
-//! if sysinfo.platform() == Some(Platform::Asic) {
+//! if sysinfo::platform() == Some(Platform::Asic) {
 //!     // Running on real hardware
 //! }
 //! ```
-
-use crate::Steal;
 
 /// The package variant of this chip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,144 +55,95 @@ pub enum Platform {
     GateSim,
 }
 
-/// SYSINFO peripheral wrapper
-///
-/// Provides read-only access to system information registers.
-/// Owns the PAC SYSINFO peripheral to enforce proper ownership semantics.
-pub struct Sysinfo {
-    sysinfo: rp2350_pac::SYSINFO,
+#[inline(always)]
+const fn sysinfo() -> rp2350_pac::SYSINFO {
+    // SAFETY: SYSINFO is a read-only, always-present register block.
+    unsafe { rp2350_pac::SYSINFO::steal() }
 }
 
-impl Sysinfo {
-    /// Take ownership of the SYSINFO peripheral.
-    ///
-    /// SYSINFO is a read-only peripheral: its registers are hard-wired and
-    /// there is no meaningful reset to perform, so this only transfers
-    /// ownership of the [`rp2350_pac::SYSINFO`] register block.
-    ///
-    /// # Arguments
-    /// * `sysinfo` - The SYSINFO peripheral from PAC
-    #[inline]
-    pub fn init(sysinfo: rp2350_pac::SYSINFO) -> Self {
-        Self { sysinfo }
+/// Get the raw chip ID register value
+#[inline]
+pub fn chip_id() -> u32 {
+    sysinfo().chip_id.read_bits()
+}
+
+/// Get the chip revision (bits 31:28)
+#[inline]
+pub fn revision() -> u8 {
+    sysinfo().chip_id.revision() as u8
+}
+
+/// Get the chip part number (bits 27:12)
+#[inline]
+pub fn part() -> u16 {
+    sysinfo().chip_id.part() as u16
+}
+
+/// Get the manufacturer ID (bits 11:1)
+#[inline]
+pub fn manufacturer() -> u16 {
+    sysinfo().chip_id.manufacturer() as u16
+}
+
+// ========================================================================
+// Package Selection
+// ========================================================================
+
+/// Get the package variant of this chip.
+///
+/// `PACKAGE_SEL[0]` is `0` for RP2350A (QFN-60) and `1` for
+/// RP2350B (QFN-80).
+#[inline]
+pub fn package() -> Package {
+    if sysinfo().package_sel.package_sel() {
+        Package::Rp2350b
+    } else {
+        Package::Rp2350a
     }
+}
 
-    /// Obtain a handle to the SYSINFO peripheral without initialization.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure the SYSINFO peripheral has already been
-    /// initialized (e.g. via [`Sysinfo::init`]) before use.
-    #[inline]
-    pub unsafe fn steal() -> Steal<Self> {
-        Steal(Self {
-            sysinfo: unsafe { rp2350_pac::SYSINFO::steal() },
-        })
+// ========================================================================
+// Platform
+// ========================================================================
+
+/// Get the environment this code is running on.
+///
+/// Returns `None` if the `PLATFORM` register holds no known value (all
+/// five platform bits clear); use [`platform_raw`] to inspect the raw
+/// bits in that case.
+#[inline]
+pub fn platform() -> Option<Platform> {
+    let s = sysinfo();
+    let p = &s.platform;
+    if p.asic() {
+        Some(Platform::Asic)
+    } else if p.fpga() {
+        Some(Platform::Fpga)
+    } else if p.hdlsim() {
+        Some(Platform::HdlSim)
+    } else if p.batchsim() {
+        Some(Platform::BatchSim)
+    } else if p.gatesim() {
+        Some(Platform::GateSim)
+    } else {
+        None
     }
+}
 
-    /// Get reference to the underlying register block
-    ///
-    /// # Safety
-    /// Direct register access can bypass the HAL's safety guarantees.
-    /// The caller must ensure operations do not conflict with the HAL state.
-    #[inline]
-    pub unsafe fn regs(&self) -> &rp2350_pac::sysinfo::RegisterBlock {
-        &self.sysinfo
-    }
+/// Get the raw platform register value.
+#[inline]
+pub fn platform_raw() -> u32 {
+    sysinfo().platform.read_bits()
+}
 
-    /// Release the SYSINFO peripheral
-    #[inline]
-    pub fn release(self) -> rp2350_pac::SYSINFO {
-        self.sysinfo
-    }
+// ========================================================================
+// Git Reference
+// ========================================================================
 
-    // ========================================================================
-    // Chip ID
-    // ========================================================================
-
-    /// Get the raw chip ID register value
-    #[inline]
-    pub fn chip_id(&self) -> u32 {
-        self.sysinfo.chip_id.read_bits()
-    }
-
-    /// Get the chip revision (bits 31:28)
-    #[inline]
-    pub fn revision(&self) -> u8 {
-        self.sysinfo.chip_id.revision() as u8
-    }
-
-    /// Get the chip part number (bits 27:12)
-    #[inline]
-    pub fn part(&self) -> u16 {
-        self.sysinfo.chip_id.part() as u16
-    }
-
-    /// Get the manufacturer ID (bits 11:1)
-    #[inline]
-    pub fn manufacturer(&self) -> u16 {
-        self.sysinfo.chip_id.manufacturer() as u16
-    }
-
-    // ========================================================================
-    // Package Selection
-    // ========================================================================
-
-    /// Get the package variant of this chip.
-    ///
-    /// `PACKAGE_SEL[0]` is `0` for RP2350A (QFN-60) and `1` for
-    /// RP2350B (QFN-80).
-    #[inline]
-    pub fn package(&self) -> Package {
-        if self.sysinfo.package_sel.package_sel() {
-            Package::Rp2350b
-        } else {
-            Package::Rp2350a
-        }
-    }
-
-    // ========================================================================
-    // Platform
-    // ========================================================================
-
-    /// Get the environment this code is running on.
-    ///
-    /// Returns `None` if the `PLATFORM` register holds no known value (all
-    /// five platform bits clear); use [`Sysinfo::platform_raw`] to inspect
-    /// the raw bits in that case.
-    #[inline]
-    pub fn platform(&self) -> Option<Platform> {
-        let p = &self.sysinfo.platform;
-        if p.asic() {
-            Some(Platform::Asic)
-        } else if p.fpga() {
-            Some(Platform::Fpga)
-        } else if p.hdlsim() {
-            Some(Platform::HdlSim)
-        } else if p.batchsim() {
-            Some(Platform::BatchSim)
-        } else if p.gatesim() {
-            Some(Platform::GateSim)
-        } else {
-            None
-        }
-    }
-
-    /// Get the raw platform register value.
-    #[inline]
-    pub fn platform_raw(&self) -> u32 {
-        self.sysinfo.platform.read_bits()
-    }
-
-    // ========================================================================
-    // Git Reference
-    // ========================================================================
-
-    /// Get the chip source git hash
-    ///
-    /// This is used to identify the chip version.
-    #[inline]
-    pub fn gitref(&self) -> u32 {
-        self.sysinfo.gitref_rp2350.read_bits()
-    }
+/// Get the chip source git hash
+///
+/// This is used to identify the chip version.
+#[inline]
+pub fn gitref() -> u32 {
+    sysinfo().gitref_rp2350.read_bits()
 }

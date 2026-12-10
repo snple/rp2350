@@ -224,7 +224,7 @@ impl Actlr {
     /// | Core 1 entry point                      | ❗ call this manually   |
     /// | Hardware reset                          | 0 (disabled)           |
     ///
-    /// SIO hardware spinlocks (`rp2350::sio::Spinlock`) do **not** need
+    /// SIO hardware spinlocks (`rp2350::multicore::spinlock::Spinlock`) do **not** need
     /// this bit — they use a dedicated hardware mechanism unrelated to
     /// LDREX/STREX.
     #[inline]

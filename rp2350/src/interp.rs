@@ -2,7 +2,10 @@
 //!
 //! Each core has two interpolators (INTERP0 and INTERP1) that accelerate
 //! fixed-point linear interpolation in hardware. Each interpolator has two
-//! lanes (lane 0 and lane 1) that can operate independently or together.
+//! lanes that can operate independently or together.
+//!
+//! The interpolators are part of SIO. They have no state to initialize, so
+//! handles are obtained through [`interp0()`] / [`interp1()`].
 //!
 //! # Data Path
 //!
@@ -13,467 +16,64 @@
 //! result  = BASE + sign_extend(raw)
 //! ```
 //!
-//! The key feature is the **POP** operation: reading a lane result
-//! automatically writes both lane results back to the accumulators,
+//! The **POP** operation writes both lane results back to the accumulators,
 //! enabling iterative computation without CPU intervention.
 //!
 //! # Special Modes
 //!
 //! - **INTERP0 lane 0**: BLEND mode — linear interpolation between BASE0 and
 //!   BASE1, controlled by lane 1's low 8 bits.
-//! - **INTERP1 lane 0**: CLAMP mode — result is clamped to [BASE0, BASE1].
-//!
-//! # RP2350 vs RP2040
-//!
-//! On RP2350 the SHIFT operation is a **right rotate**. On RP2040 it is a
-//! logical right shift.
+//! - **INTERP1 lane 0**: CLAMP mode — result is clamped to `[BASE0, BASE1]`.
 //!
 //! # Usage
 //!
 //! ```ignore
-//! use rp2350::interp::{Interp0, Config};
+//! use rp2350::interp::{self, Config};
 //!
-//! let interp0 = Interp0::init();
+//! let interp0 = interp::interp0();
 //!
-//! // Configure lane 0: no shift, all bits pass, signed
+//! // Configure lane 0: no shift, all bits pass, signed.
 //! let mut cfg = Config::new();
 //! cfg.set_shift(0).set_mask(0, 31).set_signed(true);
 //! interp0.lane0().configure(&cfg);
 //!
-//! // Set up a linear ramp
-//! interp0.set_base(0, 0);
-//! interp0.set_accumulator(0, 0);
+//! // Set up a linear ramp.
+//! interp0.set_base0(0);
+//! interp0.lane0().set_accumulator(0);
 //!
-//! // Each POP advances via result feedback
-//! let v0 = interp0.pop_lane(0); // → 0
-//! let v1 = interp0.pop_lane(0); // → 1
+//! // Each POP advances via result feedback.
+//! let v0 = interp0.lane0().pop(); // -> 0
+//! let v1 = interp0.lane0().pop(); // -> 1
 //! ```
 
-use crate::Steal;
+use crate::sio::sio;
+use pastey::paste;
 
 // ============================================================================
-// Interp0 / Interp1 handles
+// Handles
 // ============================================================================
 
-/// Handle to INTERP0 (interpolator 0) on the current core.
-///
-/// INTERP0 lane 0 supports **BLEND** mode for hardware linear interpolation.
-///
-/// Obtain a handle through [`Interp0::init()`] (main context) or
-/// [`Interp0::steal()`] (ISR context).
+/// Handle to INTERP0.
 pub struct Interp0 {
     _private: (),
 }
 
-/// Handle to INTERP1 (interpolator 1) on the current core.
-///
-/// INTERP1 lane 0 supports **CLAMP** mode for hardware value clamping.
-///
-/// Obtain a handle through [`Interp1::init()`] (main context) or
-/// [`Interp1::steal()`] (ISR context).
+/// Handle to INTERP1.
 pub struct Interp1 {
     _private: (),
 }
 
-impl Interp0 {
-    /// Create an INTERP0 handle.
-    ///
-    /// The interpolator is part of SIO and requires no reset sequence.
-    /// This constructor is safe.
-    #[inline]
-    pub fn init() -> Self {
-        Interp0 { _private: () }
-    }
-
-    /// Obtain an INTERP0 handle without runtime checks.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure no other code concurrently accesses the same
-    /// interpolator registers. Typically called once at startup before
-    /// interrupts are enabled.
-    #[inline]
-    pub unsafe fn steal() -> Steal<Interp0> {
-        Steal(Interp0::init())
-    }
+/// Access interpolator 0.
+#[inline]
+pub const fn interp0() -> Interp0 {
+    Interp0 { _private: () }
 }
 
-impl Interp1 {
-    /// Create an INTERP1 handle.
-    ///
-    /// The interpolator is part of SIO and requires no reset sequence.
-    /// This constructor is safe.
-    #[inline]
-    pub fn init() -> Self {
-        Interp1 { _private: () }
-    }
-
-    /// Obtain an INTERP1 handle without runtime checks.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure no other code concurrently accesses the same
-    /// interpolator registers. Typically called once at startup before
-    /// interrupts are enabled.
-    #[inline]
-    pub unsafe fn steal() -> Steal<Interp1> {
-        Steal(Interp1::init())
-    }
+/// Access interpolator 1.
+#[inline]
+pub const fn interp1() -> Interp1 {
+    Interp1 { _private: () }
 }
-
-// ============================================================================
-// Trait for shared Interp0/Interp1 dispatch
-// ============================================================================
-
-pub trait InterpIndex {
-    fn index() -> usize;
-}
-
-impl InterpIndex for Interp0 {
-    #[inline]
-    fn index() -> usize {
-        0
-    }
-}
-impl InterpIndex for Interp1 {
-    #[inline]
-    fn index() -> usize {
-        1
-    }
-}
-
-// ============================================================================
-// Macro: dispatch to the correct PAC register for (interp_idx, lane)
-// ============================================================================
-
-/// Dispatches (interp, lane) → correct PAC register field and runs the
-/// expression `$expr` with the register bound to `reg`.
-///
-/// Each PAC register type (Interp0Accum0, Interp0Accum1, Interp1Accum0, …)
-/// is a distinct Rust type, but they all implement `Deref<Target =
-/// VolatileCell<u32>>` so `reg.read_bits()` / `reg.write_bits(val)` works
-/// uniformly.
-macro_rules! with_interp_reg {
-    // Accumulator registers (2 interps × 2 lanes = 4 variants)
-    ($idx:expr, $lane:expr, accum, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($lane, 0 | 1), "interp lane must be 0 or 1");
-        match ($idx, $lane) {
-            (0, 0) => {
-                let $reg = &r.interp0_accum0;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_accum1;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_accum0;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_accum1;
-                $expr
-            }
-        }
-    }};
-    // Base registers (2 interps × 3 bases = 6 variants)
-    ($idx:expr, $base:expr, base, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($base, 0..=2), "interp base must be 0..=2");
-        match ($idx, $base) {
-            (0, 0) => {
-                let $reg = &r.interp0_base0;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_base1;
-                $expr
-            }
-            (0, _) => {
-                let $reg = &r.interp0_base2;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_base0;
-                $expr
-            }
-            (1, 1) => {
-                let $reg = &r.interp1_base1;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_base2;
-                $expr
-            }
-        }
-    }};
-    // Pop lane (2 interps × 2 lanes = 4)
-    ($idx:expr, $lane:expr, pop_lane, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($lane, 0 | 1), "interp lane must be 0 or 1");
-        match ($idx, $lane) {
-            (0, 0) => {
-                let $reg = &r.interp0_pop_lane0;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_pop_lane1;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_pop_lane0;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_pop_lane1;
-                $expr
-            }
-        }
-    }};
-    // Peek lane (2 interps × 2 lanes = 4)
-    ($idx:expr, $lane:expr, peek_lane, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($lane, 0 | 1), "interp lane must be 0 or 1");
-        match ($idx, $lane) {
-            (0, 0) => {
-                let $reg = &r.interp0_peek_lane0;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_peek_lane1;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_peek_lane0;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_peek_lane1;
-                $expr
-            }
-        }
-    }};
-    // Pop full (2 interps)
-    ($idx:expr, pop_full, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        match $idx {
-            0 => {
-                let $reg = &r.interp0_pop_full;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_pop_full;
-                $expr
-            }
-        }
-    }};
-    // Peek full (2 interps)
-    ($idx:expr, peek_full, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        match $idx {
-            0 => {
-                let $reg = &r.interp0_peek_full;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_peek_full;
-                $expr
-            }
-        }
-    }};
-    // Control registers (2 interps × 2 lanes = 4)
-    ($idx:expr, $lane:expr, ctrl, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($lane, 0 | 1), "interp lane must be 0 or 1");
-        match ($idx, $lane) {
-            (0, 0) => {
-                let $reg = &r.interp0_ctrl_lane0;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_ctrl_lane1;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_ctrl_lane0;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_ctrl_lane1;
-                $expr
-            }
-        }
-    }};
-    // Add raw registers (2 interps × 2 lanes = 4)
-    ($idx:expr, $lane:expr, add_raw, $reg:ident, $expr:expr) => {{
-        let r = unsafe { &*crate::sio::REGS };
-        debug_assert!(matches!($idx, 0 | 1), "interp index must be 0 or 1");
-        debug_assert!(matches!($lane, 0 | 1), "interp lane must be 0 or 1");
-        match ($idx, $lane) {
-            (0, 0) => {
-                let $reg = &r.interp0_accum0_add;
-                $expr
-            }
-            (0, 1) => {
-                let $reg = &r.interp0_accum1_add;
-                $expr
-            }
-            (1, 0) => {
-                let $reg = &r.interp1_accum0_add;
-                $expr
-            }
-            _ => {
-                let $reg = &r.interp1_accum1_add;
-                $expr
-            }
-        }
-    }};
-}
-
-// ============================================================================
-// Common interpolator operations (Interp0 / Interp1)
-// ============================================================================
-
-/// Operations common to both INTERP0 and INTERP1.
-pub trait InterpOps: InterpIndex {
-    /// Access lane 0 of this interpolator.
-    #[inline]
-    fn lane0(&self) -> Lane {
-        Lane {
-            interp: Self::index(),
-            lane: 0,
-        }
-    }
-
-    /// Access lane 1 of this interpolator.
-    #[inline]
-    fn lane1(&self) -> Lane {
-        Lane {
-            interp: Self::index(),
-            lane: 1,
-        }
-    }
-
-    /// Set the accumulator for a lane (0 or 1).
-    #[inline]
-    fn set_accumulator(&self, lane: usize, value: u32) {
-        with_interp_reg!(Self::index(), lane, accum, reg, reg.write_bits(value));
-    }
-
-    /// Get the current accumulator value for a lane.
-    #[inline]
-    fn accumulator(&self, lane: usize) -> u32 {
-        with_interp_reg!(Self::index(), lane, accum, reg, reg.read_bits())
-    }
-
-    /// Set a base register (0=BASE0, 1=BASE1, 2=BASE2).
-    #[inline]
-    fn set_base(&self, base_idx: usize, value: u32) {
-        with_interp_reg!(Self::index(), base_idx, base, reg, reg.write_bits(value));
-    }
-
-    /// Get the current value of a base register.
-    #[inline]
-    fn base(&self, base_idx: usize) -> u32 {
-        with_interp_reg!(Self::index(), base_idx, base, reg, reg.read_bits())
-    }
-
-    /// Set BASE0 (lower 16 bits) and BASE1 (upper 16 bits) simultaneously.
-    /// Each half is sign-extended to 32 bits if that lane's SIGNED flag is set.
-    #[inline]
-    fn set_base_both(&self, value: u32) {
-        let r = unsafe { &*crate::sio::REGS };
-        if Self::index() == 0 {
-            r.interp0_base_1and0.write_bits(value);
-        } else {
-            r.interp1_base_1and0.write_bits(value);
-        }
-    }
-
-    /// Pop lane result — reads the result and feeds it back to both accumulators.
-    #[inline]
-    fn pop_lane(&self, lane: usize) -> u32 {
-        with_interp_reg!(Self::index(), lane, pop_lane, reg, reg.read_bits())
-    }
-
-    /// Peek lane result — reads without altering internal state.
-    #[inline]
-    fn peek_lane(&self, lane: usize) -> u32 {
-        with_interp_reg!(Self::index(), lane, peek_lane, reg, reg.read_bits())
-    }
-
-    /// Pop FULL result: `BASE2 + lane0_raw + lane1_raw`, with feedback.
-    #[inline]
-    fn pop_full(&self) -> u32 {
-        with_interp_reg!(Self::index(), pop_full, reg, reg.read_bits())
-    }
-
-    /// Peek FULL result: read without feedback.
-    #[inline]
-    fn peek_full(&self) -> u32 {
-        with_interp_reg!(Self::index(), peek_full, reg, reg.read_bits())
-    }
-
-    /// Atomically add a value to a lane's accumulator.
-    #[inline]
-    fn add_accumulator(&self, lane: usize, value: u32) {
-        with_interp_reg!(Self::index(), lane, add_raw, reg, reg.write_bits(value));
-    }
-
-    /// Get the raw shift+mask value for a lane (BASE not added).
-    #[inline]
-    fn raw(&self, lane: usize) -> u32 {
-        with_interp_reg!(Self::index(), lane, add_raw, reg, reg.read_bits())
-    }
-
-    /// Save the full interpolator state for later restore.
-    #[inline]
-    fn save(&self) -> State {
-        State {
-            accum: [self.accumulator(0), self.accumulator(1)],
-            base: [self.base(0), self.base(1), self.base(2)],
-            ctrl: [
-                with_interp_reg!(Self::index(), 0, ctrl, reg, reg.read_bits()),
-                with_interp_reg!(Self::index(), 1, ctrl, reg, reg.read_bits()),
-            ],
-        }
-    }
-
-    /// Restore previously saved state.
-    #[inline]
-    fn restore(&self, state: &State) {
-        self.set_accumulator(0, state.accum[0]);
-        self.set_accumulator(1, state.accum[1]);
-        self.set_base(0, state.base[0]);
-        self.set_base(1, state.base[1]);
-        self.set_base(2, state.base[2]);
-        with_interp_reg!(Self::index(), 0, ctrl, reg, reg.write_bits(state.ctrl[0]));
-        with_interp_reg!(Self::index(), 1, ctrl, reg, reg.write_bits(state.ctrl[1]));
-    }
-
-    /// Set the FORCE_MSB bits for a lane (ORed into result bits 29:28 on bus).
-    #[inline]
-    fn set_force_bits(&self, lane: usize, bits: u8) {
-        assert!(bits <= 3);
-        const MASK: u32 = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_MASK;
-        const OFFSET: u32 = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_OFFSET;
-        with_interp_reg!(Self::index(), lane, ctrl, reg, {
-            let val = reg.read_bits();
-            reg.write_bits((val & !MASK) | (((bits as u32) << OFFSET) & MASK));
-        });
-    }
-}
-
-impl InterpOps for Interp0 {}
-impl InterpOps for Interp1 {}
 
 // ============================================================================
 // Saved state
@@ -488,72 +88,346 @@ pub struct State {
 }
 
 // ============================================================================
-// Lane-level operations
+// Lane
 // ============================================================================
 
-/// Accessor for a single lane of an interpolator.
-pub struct Lane {
-    interp: usize,
-    lane: usize,
+/// One lane of an interpolator.
+///
+/// Constructed through [`Interp0::lane0()`], [`Interp0::lane1()`],
+/// [`Interp1::lane0()`] or [`Interp1::lane1()`]. The const parameters select
+/// the register set at compile time.
+pub struct Lane<const INTERP: usize, const LANE: usize> {
+    _private: (),
 }
 
-impl Lane {
-    /// Get this lane's index (0 or 1).
-    #[inline]
-    pub fn index(&self) -> usize {
-        self.lane
-    }
+macro_rules! impl_lane {
+    (
+        $interp:literal, $lane:literal,
+        $accum:ident, $add:ident, $peek:ident, $pop:ident,
+        $ctrl:ident, $overf_ctrl:ident, $overf:ident
+    ) => {
+        impl Lane<$interp, $lane> {
+            /// Lane index (0 or 1).
+            #[inline]
+            pub fn index(&self) -> usize {
+                $lane
+            }
 
-    /// Apply configuration to this lane.
-    ///
-    /// # Panics
-    ///
-    /// Panics if BLEND is set on a non-INTERP0 lane 0, or CLAMP is set on a
-    /// non-INTERP1 lane 0.
-    #[inline]
-    pub fn configure(&self, config: &Config) {
-        if config.ctrl & rp2350_pac::sio::Interp0CtrlLane0::BLEND != 0 {
-            assert!(
-                self.interp == 0 && self.lane == 0,
-                "BLEND only valid on INTERP0 lane 0"
-            );
-        }
-        if config.ctrl & rp2350_pac::sio::Interp1CtrlLane0::CLAMP != 0 {
-            assert!(
-                self.interp == 1 && self.lane == 0,
-                "CLAMP only valid on INTERP1 lane 0"
-            );
-        }
-        with_interp_reg!(
-            self.interp,
-            self.lane,
-            ctrl,
-            reg,
-            reg.write_bits(config.ctrl)
-        );
-    }
+            /// Read this lane's accumulator.
+            #[inline]
+            pub fn accumulator(&self) -> u32 {
+                sio().$accum.read_bits()
+            }
 
-    /// Read the current control register value.
-    #[inline]
-    pub fn read_ctrl(&self) -> u32 {
-        with_interp_reg!(self.interp, self.lane, ctrl, reg, reg.read_bits())
-    }
+            /// Write this lane's accumulator.
+            #[inline]
+            pub fn set_accumulator(&self, value: u32) {
+                sio().$accum.write_bits(value);
+            }
+
+            /// Atomically add to this lane's accumulator.
+            #[inline]
+            pub fn add_accumulator(&self, value: u32) -> u32 {
+                let r = sio();
+                paste! { r.$add.[<write_ $add>](value); }
+                paste! { r.$add.[<$add>]() }
+            }
+
+            /// Peek this lane's result without feeding it back.
+            #[inline]
+            pub fn peek(&self) -> u32 {
+                sio().$peek.read_bits()
+            }
+
+            /// Pop this lane's result and feed both results back to the
+            /// accumulators.
+            #[inline]
+            pub fn pop(&self) -> u32 {
+                sio().$pop.read_bits()
+            }
+
+            /// Apply a complete lane configuration.
+            #[inline]
+            pub fn configure(&self, config: &Config) {
+                sio().$ctrl.write_bits(config.ctrl);
+            }
+
+            /// Read the raw lane control register.
+            #[inline]
+            pub fn read_ctrl(&self) -> u32 {
+                sio().$ctrl.read_bits()
+            }
+
+            /// Write the raw lane control register.
+            #[inline]
+            pub fn write_ctrl(&self, value: u32) {
+                sio().$ctrl.write_bits(value);
+            }
+
+            /// Set the FORCE_MSB bits for this lane.
+            #[inline]
+            pub fn set_force_bits(&self, bits: u8) {
+                assert!(bits <= 3);
+                sio().$ctrl.modify_val(|v| v.with_force_msb(bits as u32));
+            }
+
+            /// Check this lane's accumulator overflow flag.
+            #[inline]
+            pub fn overf(&self) -> bool {
+                sio().$overf_ctrl.$overf()
+            }
+        }
+    };
 }
+
+impl_lane!(
+    0,
+    0,
+    interp0_accum0,
+    interp0_accum0_add,
+    interp0_peek_lane0,
+    interp0_pop_lane0,
+    interp0_ctrl_lane0,
+    interp0_ctrl_lane0,
+    overf0
+);
+impl_lane!(
+    0,
+    1,
+    interp0_accum1,
+    interp0_accum1_add,
+    interp0_peek_lane1,
+    interp0_pop_lane1,
+    interp0_ctrl_lane1,
+    interp0_ctrl_lane0,
+    overf1
+);
+impl_lane!(
+    1,
+    0,
+    interp1_accum0,
+    interp1_accum0_add,
+    interp1_peek_lane0,
+    interp1_pop_lane0,
+    interp1_ctrl_lane0,
+    interp1_ctrl_lane0,
+    overf0
+);
+impl_lane!(
+    1,
+    1,
+    interp1_accum1,
+    interp1_accum1_add,
+    interp1_peek_lane1,
+    interp1_pop_lane1,
+    interp1_ctrl_lane1,
+    interp1_ctrl_lane0,
+    overf1
+);
+
+// ============================================================================
+// Interpolator methods
+// ============================================================================
+
+macro_rules! impl_interp {
+    ($Type:ident, $n:literal, $mode:ident, $set_mode:ident, $get_mode:ident) => {
+        paste! {
+            impl $Type {
+                /// Access lane 0.
+                #[inline]
+                pub fn lane0(&self) -> Lane<$n, 0> {
+                    Lane { _private: () }
+                }
+
+                /// Access lane 1.
+                #[inline]
+                pub fn lane1(&self) -> Lane<$n, 1> {
+                    Lane { _private: () }
+                }
+
+                /// Read base 0.
+                #[inline]
+                pub fn base0(&self) -> u32 {
+                    sio().[<interp $n _base0>].read_bits()
+                }
+
+                /// Write base 0.
+                #[inline]
+                pub fn set_base0(&self, value: u32) {
+                    sio().[<interp $n _base0>].write_bits(value);
+                }
+
+                /// Read base 1.
+                #[inline]
+                pub fn base1(&self) -> u32 {
+                    sio().[<interp $n _base1>].read_bits()
+                }
+
+                /// Write base 1.
+                #[inline]
+                pub fn set_base1(&self, value: u32) {
+                    sio().[<interp $n _base1>].write_bits(value);
+                }
+
+                /// Read base 2.
+                #[inline]
+                pub fn base2(&self) -> u32 {
+                    sio().[<interp $n _base2>].read_bits()
+                }
+
+                /// Write base 2.
+                #[inline]
+                pub fn set_base2(&self, value: u32) {
+                    sio().[<interp $n _base2>].write_bits(value);
+                }
+
+                /// Write base 0 (lower 16 bits) and base 1 (upper 16 bits)
+                /// simultaneously.
+                #[inline]
+                pub fn set_base_1and0(&self, base0: u16, base1: u16) {
+                    sio()
+                        .[<interp $n _base_1and0>]
+                        .[<write_ interp $n _base_1and0>](
+                            (base0 as u32) | ((base1 as u32) << 16),
+                        );
+                }
+
+                /// Peek the full result without feeding it back.
+                #[inline]
+                pub fn peek_full(&self) -> u32 {
+                    sio().[<interp $n _peek_full>].read_bits()
+                }
+
+                /// Pop the full result and feed both lane results back to the
+                /// accumulators.
+                #[inline]
+                pub fn pop_full(&self) -> u32 {
+                    sio().[<interp $n _pop_full>].read_bits()
+                }
+
+                /// Read the raw lane 0 control register.
+                #[inline]
+                pub fn ctrl_lane0(&self) -> u32 {
+                    sio().[<interp $n _ctrl_lane0>].read_bits()
+                }
+
+                /// Write the raw lane 0 control register.
+                #[inline]
+                pub fn set_ctrl_lane0(&self, value: u32) {
+                    sio().[<interp $n _ctrl_lane0>].write_bits(value);
+                }
+
+                /// Configure lane 0 shift, mask and signedness.
+                #[inline]
+                pub fn config_lane0(&self, shift: u8, mask_lsb: u8, mask_msb: u8, signed: bool) {
+                    sio().[<interp $n _ctrl_lane0>].modify_val(|v| {
+                        v.with_shift(shift as u32)
+                            .with_mask_lsb(mask_lsb as u32)
+                            .with_mask_msb(mask_msb as u32)
+                            .with_signed(signed)
+                    });
+                }
+
+                /// Enable or disable this interpolator's lane-0 mode
+                /// (BLEND on INTERP0, CLAMP on INTERP1).
+                #[inline]
+                pub fn $set_mode(&self, enable: bool) {
+                    sio()
+                        .[<interp $n _ctrl_lane0>]
+                        .modify_val(|v| v.[<with_ $mode>](enable));
+                }
+
+                /// Check if this interpolator's lane-0 mode is enabled.
+                #[inline]
+                pub fn $get_mode(&self) -> bool {
+                    sio().[<interp $n _ctrl_lane0>].$mode()
+                }
+
+                /// Read the raw lane 1 control register.
+                #[inline]
+                pub fn ctrl_lane1(&self) -> u32 {
+                    sio().[<interp $n _ctrl_lane1>].read_bits()
+                }
+
+                /// Write the raw lane 1 control register.
+                #[inline]
+                pub fn set_ctrl_lane1(&self, value: u32) {
+                    sio().[<interp $n _ctrl_lane1>].write_bits(value);
+                }
+
+                /// Configure lane 1 shift, mask and signedness.
+                #[inline]
+                pub fn config_lane1(&self, shift: u8, mask_lsb: u8, mask_msb: u8, signed: bool) {
+                    sio().[<interp $n _ctrl_lane1>].modify_val(|v| {
+                        v.with_shift(shift as u32)
+                            .with_mask_lsb(mask_lsb as u32)
+                            .with_mask_msb(mask_msb as u32)
+                            .with_signed(signed)
+                    });
+                }
+
+                /// Check if accumulator 0 has overflowed.
+                #[inline]
+                pub fn overf0(&self) -> bool {
+                    sio().[<interp $n _ctrl_lane0>].overf0()
+                }
+
+                /// Check if accumulator 1 has overflowed.
+                #[inline]
+                pub fn overf1(&self) -> bool {
+                    sio().[<interp $n _ctrl_lane0>].overf1()
+                }
+
+                /// Check if either accumulator has overflowed.
+                #[inline]
+                pub fn overf(&self) -> bool {
+                    sio().[<interp $n _ctrl_lane0>].overf()
+                }
+
+                /// Save the complete interpolator state.
+                #[inline]
+                pub fn save(&self) -> State {
+                    State {
+                        accum: [
+                            self.lane0().accumulator(),
+                            self.lane1().accumulator(),
+                        ],
+                        base: [self.base0(), self.base1(), self.base2()],
+                        ctrl: [self.ctrl_lane0(), self.ctrl_lane1()],
+                    }
+                }
+
+                /// Restore a previously saved state.
+                #[inline]
+                pub fn restore(&self, state: &State) {
+                    self.lane0().set_accumulator(state.accum[0]);
+                    self.lane1().set_accumulator(state.accum[1]);
+                    self.set_base0(state.base[0]);
+                    self.set_base1(state.base[1]);
+                    self.set_base2(state.base[2]);
+                    self.set_ctrl_lane0(state.ctrl[0]);
+                    self.set_ctrl_lane1(state.ctrl[1]);
+                }
+            }
+        }
+    };
+}
+
+impl_interp!(Interp0, 0, blend, set_blend, blend);
+impl_interp!(Interp1, 1, clamp, set_clamp, clamp);
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
-/// Interpolator lane configuration.
-///
-/// Build with [`Config::new()`], then apply with [`Lane::configure()`].
-#[derive(Clone, Debug)]
+/// Lane control-register configuration.
+#[derive(Clone, Copy, Debug)]
 pub struct Config {
     ctrl: u32,
 }
 
 impl Config {
-    /// Create a default configuration (all 32 bits pass through, no shift).
+    /// Create a configuration with all bits clear except a full 32-bit mask.
     #[inline]
     pub fn new() -> Self {
         let mut c = Config { ctrl: 0 };
@@ -562,29 +436,32 @@ impl Config {
     }
 
     /// Set the right-rotate shift applied to the accumulator before masking.
+    ///
     /// RP2350 uses right **rotate** (not logical shift like RP2040).
     #[inline]
     pub fn set_shift(&mut self, shift: u8) -> &mut Self {
         assert!(shift < 32);
-        const M: u32 = rp2350_pac::sio::Interp0CtrlLane0::SHIFT_MASK;
-        const O: u32 = rp2350_pac::sio::Interp0CtrlLane0::SHIFT_OFFSET;
-        self.ctrl = (self.ctrl & !M) | (((shift as u32) << O) & M);
+        let mask = rp2350_pac::sio::Interp0CtrlLane0::SHIFT_MASK;
+        let offset = rp2350_pac::sio::Interp0CtrlLane0::SHIFT_OFFSET;
+        self.ctrl = (self.ctrl & !mask) | (((shift as u32) << offset) & mask);
         self
     }
 
+    /// Set the mask bit range applied after shifting.
     #[inline]
     pub fn set_mask(&mut self, mask_lsb: u8, mask_msb: u8) -> &mut Self {
         assert!(mask_msb < 32 && mask_lsb <= mask_msb);
-        const LM: u32 = rp2350_pac::sio::Interp0CtrlLane0::MASK_LSB_MASK;
-        const LO: u32 = rp2350_pac::sio::Interp0CtrlLane0::MASK_LSB_OFFSET;
-        const MM: u32 = rp2350_pac::sio::Interp0CtrlLane0::MASK_MSB_MASK;
-        const MO: u32 = rp2350_pac::sio::Interp0CtrlLane0::MASK_MSB_OFFSET;
-        self.ctrl = (self.ctrl & !(LM | MM))
-            | (((mask_lsb as u32) << LO) & LM)
-            | (((mask_msb as u32) << MO) & MM);
+        let lsb_mask = rp2350_pac::sio::Interp0CtrlLane0::MASK_LSB_MASK;
+        let lsb_offset = rp2350_pac::sio::Interp0CtrlLane0::MASK_LSB_OFFSET;
+        let msb_mask = rp2350_pac::sio::Interp0CtrlLane0::MASK_MSB_MASK;
+        let msb_offset = rp2350_pac::sio::Interp0CtrlLane0::MASK_MSB_OFFSET;
+        self.ctrl = (self.ctrl & !(lsb_mask | msb_mask))
+            | (((mask_lsb as u32) << lsb_offset) & lsb_mask)
+            | (((mask_msb as u32) << msb_offset) & msb_mask);
         self
     }
 
+    /// Sign-extend the masked result.
     #[inline]
     pub fn set_signed(&mut self, signed: bool) -> &mut Self {
         if signed {
@@ -595,6 +472,7 @@ impl Config {
         self
     }
 
+    /// Feed the other lane's accumulator into this lane.
     #[inline]
     pub fn set_cross_input(&mut self, cross: bool) -> &mut Self {
         if cross {
@@ -605,6 +483,7 @@ impl Config {
         self
     }
 
+    /// Feed the other lane's result into this lane.
     #[inline]
     pub fn set_cross_result(&mut self, cross: bool) -> &mut Self {
         if cross {
@@ -615,6 +494,7 @@ impl Config {
         self
     }
 
+    /// Add the raw shifted value instead of the masked value.
     #[inline]
     pub fn set_add_raw(&mut self, add_raw: bool) -> &mut Self {
         if add_raw {
@@ -651,9 +531,9 @@ impl Config {
     #[inline]
     pub fn set_force_bits(&mut self, bits: u8) -> &mut Self {
         assert!(bits <= 3);
-        const M: u32 = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_MASK;
-        const O: u32 = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_OFFSET;
-        self.ctrl = (self.ctrl & !M) | (((bits as u32) << O) & M);
+        let mask = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_MASK;
+        let offset = rp2350_pac::sio::Interp0CtrlLane0::FORCE_MSB_OFFSET;
+        self.ctrl = (self.ctrl & !mask) | (((bits as u32) << offset) & mask);
         self
     }
 }

@@ -18,7 +18,7 @@ use core::sync::atomic::{Ordering, compiler_fence};
 /// uses hardware spinlocks or executes instructions that require CP0/CP4.
 #[inline]
 pub unsafe fn init() {
-    crate::sio::release_all_spinlocks();
+    crate::multicore::spinlock::release_all();
 
     crate::ppb::Cpacr::enable_defaults();
 

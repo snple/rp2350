@@ -88,7 +88,7 @@ pub struct ChipInfo {
 impl ChipInfo {
     /// Value of the `CHIP_INFO_PACKAGE_SEL` register.
     ///
-    /// [`crate::sysinfo::Sysinfo`] reads the `PACKAGE_SEL` bit straight from
+    /// [`crate::sysinfo::package`] reads the `PACKAGE_SEL` bit straight from
     /// the peripheral, which is the authoritative source for the chip variant.
     pub fn package_sel(&self) -> u32 {
         self.package_sel
@@ -151,7 +151,7 @@ pub fn cpu_arch() -> Result<CpuArch, Error> {
 /// The OTP critical register, as the bootrom latched it at startup.
 ///
 /// These bits decide whether secure boot is enforced and which architecture
-/// starts. [`crate::otp::Otp`] covers the OTP data the HAL exposes directly.
+/// starts. [`crate::otp::chip_id`] covers the OTP data the HAL exposes directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CriticalRegister(u32);

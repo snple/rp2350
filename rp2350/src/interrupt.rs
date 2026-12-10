@@ -56,16 +56,15 @@
 //! - **Spare IRQ**: 6 software interrupts, triggered on the current core via `pend()`
 //!
 //! ```ignore
-//! use rp2350::multicore::Doorbell;
+//! use rp2350::multicore;
 //!
 //! // Core 0: notify Core 1 that there is work to do
-//! Doorbell::new().signal(0);
+//! multicore::doorbell::signal(0);
 //!
 //! // Core 1: handle in the SIO_IRQ_BELL handler
 //! #[unsafe(no_mangle)]
 //! fn SIO_IRQ_BELL() {
-//!     let db = Doorbell::new();
-//!     db.clear_local(1);
+//!     multicore::doorbell::clear_local(1);
 //!     // handle requests from Core 0...
 //! }
 //! ```
@@ -187,6 +186,7 @@
 //! }
 //! ```
 
+use crate::sio::sio;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU8, Ordering};
 use rp2350_rt::peripheral::NVIC;
@@ -720,7 +720,7 @@ pub(crate) static CS_NESTING: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0
 fn cs_spinlock_acquire() {
     // Read SIO spinlock-31: a non-zero return means acquisition succeeded
     // (the hardware guarantees atomicity)
-    while unsafe { &*crate::sio::REGS }.spinlock31.spinlock31() == 0 {
+    while sio().spinlock31.spinlock31() == 0 {
         core::hint::spin_loop();
     }
 }
@@ -728,7 +728,7 @@ fn cs_spinlock_acquire() {
 #[inline]
 fn cs_spinlock_release() {
     // Write any value to release spinlock-31
-    unsafe { &*crate::sio::REGS }.spinlock31.write_spinlock31(1);
+    sio().spinlock31.write_spinlock31(1);
 }
 
 /// Enter a critical section: disable the local core's interrupts and acquire
@@ -743,7 +743,7 @@ pub(crate) fn cs_acquire() -> u32 {
     rp2350_rt::interrupt::disable();
     // 3. Update the nesting counter; only acquire spinlock-31 when it goes
     //    0 → 1
-    let core = unsafe { &*crate::sio::REGS }.cpuid.cpuid() as usize;
+    let core = sio().cpuid.cpuid() as usize;
     let prev = CS_NESTING[core].fetch_add(1, Ordering::Acquire);
     if prev == 0 {
         cs_spinlock_acquire();
@@ -760,7 +760,7 @@ pub(crate) fn cs_acquire() -> u32 {
 pub(crate) unsafe fn cs_release(primask: u32) {
     // 1. Update the nesting counter; only release spinlock-31 when it goes
     //    1 → 0
-    let core = unsafe { &*crate::sio::REGS }.cpuid.cpuid() as usize;
+    let core = sio().cpuid.cpuid() as usize;
     let prev = CS_NESTING[core].fetch_sub(1, Ordering::Release);
     if prev == 1 {
         cs_spinlock_release();

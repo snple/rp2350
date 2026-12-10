@@ -22,9 +22,9 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use defmt_rtt as _;
 use rp2350::clocks::ClockBuilder;
 use rp2350::main;
-use rp2350::multicore::{self, Fifo, Multicore, Stack};
+use rp2350::multicore::spinlock::Spinlock;
+use rp2350::multicore::{self, Multicore, Stack};
 use rp2350::pac::Peripherals;
-use rp2350::sio::Spinlock;
 use rp2350_examples::log::*;
 
 static mut CORE1_STACK: Stack<4096> = Stack::new();
@@ -44,18 +44,16 @@ const COUNTER_SPINLOCK: u8 = 0;
 /// is not thread-safe and concurrent access from both cores would
 /// cause data corruption.
 fn core1_main() -> ! {
-    let fifo = unsafe { Fifo::steal() };
-
     // Wait for the initial handshake value
-    let handshake = fifo.read();
+    let handshake = multicore::fifo::read();
 
     // Send handshake response (echo it back)
-    fifo.write(handshake);
+    multicore::fifo::write(handshake);
 
     // Main loop: receive, process, and respond
     loop {
         // Wait for a value from Core 0
-        let value = fifo.read();
+        let value = multicore::fifo::read();
 
         // Check for stop signal
         if value == 0xFFFF_FFFF {
@@ -75,7 +73,7 @@ fn core1_main() -> ! {
         }
 
         // Send result back to Core 0
-        fifo.write(result);
+        multicore::fifo::write(result);
     }
 }
 
@@ -98,10 +96,8 @@ fn main() -> ! {
     info!("[Core 0] Running on {}", core_id);
 
     // Get FIFO interface for Core 0
-    let fifo = unsafe { Fifo::steal() };
-
     // Drain any stale data in the FIFOs
-    fifo.drain();
+    multicore::fifo::drain();
 
     // Get multicore controller
     let mut mc = Multicore::init(dp.PSM, dp.PPB);
@@ -122,9 +118,9 @@ fn main() -> ! {
 
     // Handshake: send magic value and wait for echo
     const HANDSHAKE_MAGIC: u32 = 0xCAFE_BABE;
-    fifo.write(HANDSHAKE_MAGIC);
+    multicore::fifo::write(HANDSHAKE_MAGIC);
 
-    let response = fifo.read();
+    let response = multicore::fifo::read();
     if response == HANDSHAKE_MAGIC {
         info!("[Core 0] Handshake successful!");
     } else {
@@ -143,10 +139,10 @@ fn main() -> ! {
 
     for i in 1u32..=10 {
         info!("[Core 0] Sending: {}", i);
-        fifo.write(i);
+        multicore::fifo::write(i);
 
         // Wait for response
-        let result = fifo.read();
+        let result = multicore::fifo::read();
         info!("[Core 0] Received: {} (expected {})", result, i * 2);
 
         if result != i * 2 {
@@ -180,7 +176,7 @@ fn main() -> ! {
 
     // Send stop signal to Core 1
     info!("[Core 0] Sending stop signal to Core 1...");
-    fifo.write(0xFFFF_FFFF);
+    multicore::fifo::write(0xFFFF_FFFF);
 
     info!("[Core 0] Done! Entering idle loop.");
 

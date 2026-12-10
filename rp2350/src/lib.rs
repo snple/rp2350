@@ -84,7 +84,6 @@ impl<T> AsRef<T> for Steal<T> {
     }
 }
 
-pub mod accessctrl;
 pub mod adc;
 pub mod binary_info;
 pub mod block;
@@ -166,17 +165,13 @@ pub use rp2350_rt::ExceptionFrame;
 pub use pastey;
 
 // Re-export commonly used types
-pub use accessctrl::Accessctrl;
 pub use adc::Adc;
-pub use busctrl::Busctrl;
 pub use clocks::Clocks;
-pub use dcp::Dcp;
 pub use dma::{Channel, Dma};
 pub use eppb::Eppb;
 pub use gpio::Pins;
 pub use i2c::{I2c0, I2c0Slave, I2c1, I2c1Slave};
-pub use multicore::{Fifo, Multicore, Stack};
-pub use otp::Otp;
+pub use multicore::{Multicore, Stack};
 pub use pads_qspi::PadsQspi;
 pub use powman::{AonTimer, Powman, Timespec};
 pub use pwm::Pwm;
@@ -184,7 +179,6 @@ pub use reboot::RebootKind;
 pub use sha256::Sha256;
 pub use spi::{Spi0, Spi0Slave, Spi1, Spi1Slave};
 pub use syscfg::Syscfg;
-pub use sysinfo::Sysinfo;
 pub use systick::{Delay, SysTick};
 pub use ticks::Ticks;
 pub use time::{Duration, Instant};

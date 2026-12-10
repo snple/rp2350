@@ -265,10 +265,10 @@
 #![allow(clippy::identity_op)]
 
 use pastey::paste;
-use rp2350_pac::sio::RegisterBlock as SioRegisterBlock;
 use rp2350_pac::{IO_BANK0, PADS_BANK0};
 
 use crate::reset::{self, Resettable};
+use crate::sio::sio;
 
 // ============================================================================
 // Function Select Values (from RP2350 datasheet Table 294)
@@ -506,6 +506,33 @@ pub enum EdgeLevel {
 }
 
 // ============================================================================
+// Register access helpers
+// ============================================================================
+
+/// Steal the shared `IO_BANK0` register block.
+///
+/// # Safety
+///
+/// Safe for the HAL's own use because `Pins::init()` brings `IO_BANK0` out of
+/// reset before any `Pin` or interrupt operation exists, and every access is a
+/// single 32-bit read/write or an atomic SET/CLR alias.
+#[inline(always)]
+pub(crate) const fn io_bank() -> IO_BANK0 {
+    unsafe { IO_BANK0::steal() }
+}
+
+/// Steal the shared `PADS_BANK0` register block.
+///
+/// # Safety
+///
+/// Same contract as [`io_bank`]: `Pins::init()` has brought `PADS_BANK0` out of
+/// reset before any `Pin` handle exists.
+#[inline(always)]
+pub(crate) const fn pads_bank() -> PADS_BANK0 {
+    unsafe { PADS_BANK0::steal() }
+}
+
+// ============================================================================
 // Pin Implementation Macro
 // ============================================================================
 
@@ -547,18 +574,18 @@ macro_rules! impl_pin {
                 // ================================================================
 
                 #[inline(always)]
-                fn io_bank(&self) -> rp2350_pac::IO_BANK0 {
-                    unsafe { IO_BANK0::steal() }
+                const fn io_bank(&self) -> rp2350_pac::IO_BANK0 {
+                    crate::gpio::io_bank()
                 }
 
                 #[inline(always)]
-                fn pads_bank(&self) -> rp2350_pac::PADS_BANK0 {
-                    unsafe { PADS_BANK0::steal() }
+                const fn pads_bank(&self) -> rp2350_pac::PADS_BANK0 {
+                    crate::gpio::pads_bank()
                 }
 
                 #[inline(always)]
-                fn sio(&self) -> &'static SioRegisterBlock {
-                    unsafe { &*crate::sio::REGS }
+                const fn sio(&self) -> rp2350_pac::SIO {
+                    crate::sio::sio()
                 }
 
                 // ================================================================
@@ -1329,17 +1356,17 @@ macro_rules! impl_pin {
 
                 #[inline(always)]
                 fn io_bank(&self) -> rp2350_pac::IO_BANK0 {
-                    unsafe { IO_BANK0::steal() }
+                    crate::gpio::io_bank()
                 }
 
                 #[inline(always)]
-                fn pads_bank(&self) -> rp2350_pac::PADS_BANK0 {
-                    unsafe { PADS_BANK0::steal() }
+                const fn pads_bank(&self) -> rp2350_pac::PADS_BANK0 {
+                    crate::gpio::pads_bank()
                 }
 
                 #[inline(always)]
-                fn sio(&self) -> &'static SioRegisterBlock {
-                    unsafe { &*crate::sio::REGS }
+                const fn sio(&self) -> rp2350_pac::SIO {
+                    crate::sio::sio()
                 }
 
                 // Function selection (same as low pins)
@@ -2043,6 +2070,7 @@ impl Pins {
 // Pin function mapping submodule
 // ============================================================================
 
+pub mod irq;
 pub mod pins;
 
 // Re-export pin function traits for convenience
@@ -2137,9 +2165,9 @@ pub(crate) fn assert_pin(pin: u32) {
 pub unsafe fn get(pin: u32) -> bool {
     assert_pin(pin);
     if pin < 32 {
-        (unsafe { &*crate::sio::REGS }.gpio_in.gpio_in() & (1 << pin)) != 0
+        (sio().gpio_in.gpio_in() & (1 << pin)) != 0
     } else {
-        (unsafe { &*crate::sio::REGS }.gpio_hi_in.gpio() & (1 << (pin - 32))) != 0
+        (sio().gpio_hi_in.gpio() & (1 << (pin - 32))) != 0
     }
 }
 
@@ -2154,13 +2182,9 @@ pub unsafe fn get(pin: u32) -> bool {
 pub unsafe fn set_high(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_out_set
-            .write_gpio_out_set(1 << pin);
+        sio().gpio_out_set.write_gpio_out_set(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_out_set
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_out_set.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2175,13 +2199,9 @@ pub unsafe fn set_high(pin: u32) {
 pub unsafe fn set_low(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_out_clr
-            .write_gpio_out_clr(1 << pin);
+        sio().gpio_out_clr.write_gpio_out_clr(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_out_clr
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_out_clr.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2196,13 +2216,9 @@ pub unsafe fn set_low(pin: u32) {
 pub unsafe fn toggle(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_out_xor
-            .write_gpio_out_xor(1 << pin);
+        sio().gpio_out_xor.write_gpio_out_xor(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_out_xor
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_out_xor.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2234,9 +2250,9 @@ pub unsafe fn set(pin: u32, high: bool) {
 pub unsafe fn output(pin: u32) -> bool {
     assert_pin(pin);
     if pin < 32 {
-        (unsafe { &*crate::sio::REGS }.gpio_out.gpio_out() & (1 << pin)) != 0
+        (sio().gpio_out.gpio_out() & (1 << pin)) != 0
     } else {
-        (unsafe { &*crate::sio::REGS }.gpio_hi_out.gpio() & (1 << (pin - 32))) != 0
+        (sio().gpio_hi_out.gpio() & (1 << (pin - 32))) != 0
     }
 }
 
@@ -2256,13 +2272,9 @@ pub unsafe fn output(pin: u32) -> bool {
 pub unsafe fn enable_output(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_oe_set
-            .write_gpio_oe_set(1 << pin);
+        sio().gpio_oe_set.write_gpio_oe_set(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_oe_set
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_oe_set.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2278,13 +2290,9 @@ pub unsafe fn enable_output(pin: u32) {
 pub unsafe fn disable_output(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_oe_clr
-            .write_gpio_oe_clr(1 << pin);
+        sio().gpio_oe_clr.write_gpio_oe_clr(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_oe_clr
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_oe_clr.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2320,13 +2328,9 @@ pub unsafe fn set_output_enable(pin: u32, output: bool) {
 pub unsafe fn toggle_output_enable(pin: u32) {
     assert_pin(pin);
     if pin < 32 {
-        unsafe { &*crate::sio::REGS }
-            .gpio_oe_xor
-            .write_gpio_oe_xor(1 << pin);
+        sio().gpio_oe_xor.write_gpio_oe_xor(1 << pin);
     } else {
-        unsafe { &*crate::sio::REGS }
-            .gpio_hi_oe_xor
-            .write_gpio(1 << (pin - 32));
+        sio().gpio_hi_oe_xor.write_gpio(1 << (pin - 32));
     }
 }
 
@@ -2339,9 +2343,9 @@ pub unsafe fn toggle_output_enable(pin: u32) {
 pub unsafe fn is_output(pin: u32) -> bool {
     assert_pin(pin);
     if pin < 32 {
-        (unsafe { &*crate::sio::REGS }.gpio_oe.gpio_oe() & (1 << pin)) != 0
+        (sio().gpio_oe.gpio_oe() & (1 << pin)) != 0
     } else {
-        (unsafe { &*crate::sio::REGS }.gpio_hi_oe.gpio() & (1 << (pin - 32))) != 0
+        (sio().gpio_hi_oe.gpio() & (1 << (pin - 32))) != 0
     }
 }
 
@@ -2358,7 +2362,7 @@ pub unsafe fn is_output(pin: u32) -> bool {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_input_low() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_in.gpio_in()
+    sio().gpio_in.gpio_in()
 }
 
 /// Read the programmed SIO output register for GPIO 0-31.
@@ -2371,7 +2375,7 @@ pub unsafe fn mask_input_low() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_output_low() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_out.gpio_out()
+    sio().gpio_out.gpio_out()
 }
 
 /// Replace the entire SIO output register for GPIO 0-31.
@@ -2384,7 +2388,7 @@ pub unsafe fn mask_output_low() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_write_output_low(value: u32) {
-    unsafe { &*crate::sio::REGS }.gpio_out.write_gpio_out(value);
+    sio().gpio_out.write_gpio_out(value);
 }
 
 /// Atomically drive selected GPIO 0-31 outputs high.
@@ -2397,9 +2401,7 @@ pub unsafe fn mask_write_output_low(value: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_set_low(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_out_set
-        .write_gpio_out_set(mask);
+    sio().gpio_out_set.write_gpio_out_set(mask);
 }
 
 /// Atomically drive selected GPIO 0-31 outputs low.
@@ -2412,9 +2414,7 @@ pub unsafe fn mask_set_low(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_clr_lo(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_out_clr
-        .write_gpio_out_clr(mask);
+    sio().gpio_out_clr.write_gpio_out_clr(mask);
 }
 
 /// Atomically toggle selected GPIO 0-31 outputs.
@@ -2427,9 +2427,7 @@ pub unsafe fn mask_clr_lo(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_xor_lo(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_out_xor
-        .write_gpio_out_xor(mask);
+    sio().gpio_out_xor.write_gpio_out_xor(mask);
 }
 
 /// Read the SIO output-enable register for GPIO 0-31.
@@ -2443,7 +2441,7 @@ pub unsafe fn mask_xor_lo(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_output_enable_lo() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_oe.gpio_oe()
+    sio().gpio_oe.gpio_oe()
 }
 
 /// Replace the entire SIO output-enable register for GPIO 0-31.
@@ -2456,7 +2454,7 @@ pub unsafe fn mask_output_enable_lo() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_write_output_enable_lo(value: u32) {
-    unsafe { &*crate::sio::REGS }.gpio_oe.write_gpio_oe(value);
+    sio().gpio_oe.write_gpio_oe(value);
 }
 
 /// Atomically enable SIO output mode for selected GPIO 0-31 pins.
@@ -2466,9 +2464,7 @@ pub unsafe fn mask_write_output_enable_lo(value: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_set_output_enable_lo(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_oe_set
-        .write_gpio_oe_set(mask);
+    sio().gpio_oe_set.write_gpio_oe_set(mask);
 }
 
 /// Atomically disable SIO output mode for selected GPIO 0-31 pins.
@@ -2478,9 +2474,7 @@ pub unsafe fn mask_set_output_enable_lo(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_clear_output_enable_lo(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_oe_clr
-        .write_gpio_oe_clr(mask);
+    sio().gpio_oe_clr.write_gpio_oe_clr(mask);
 }
 
 /// Atomically toggle SIO output mode for selected GPIO 0-31 pins.
@@ -2490,9 +2484,7 @@ pub unsafe fn mask_clear_output_enable_lo(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_toggle_output_enable_lo(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_oe_xor
-        .write_gpio_oe_xor(mask);
+    sio().gpio_oe_xor.write_gpio_oe_xor(mask);
 }
 
 // ========================================================================
@@ -2509,7 +2501,7 @@ pub unsafe fn mask_toggle_output_enable_lo(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_input_hi() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_hi_in.gpio()
+    sio().gpio_hi_in.gpio()
 }
 
 /// Read the programmed SIO output register for GPIO 32-47.
@@ -2521,7 +2513,7 @@ pub unsafe fn mask_input_hi() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_output_hi() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_hi_out.gpio()
+    sio().gpio_hi_out.gpio()
 }
 
 /// Replace the entire SIO output register for GPIO 32-47.
@@ -2534,7 +2526,7 @@ pub unsafe fn mask_output_hi() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_write_output_hi(value: u32) {
-    unsafe { &*crate::sio::REGS }.gpio_hi_out.write_gpio(value);
+    sio().gpio_hi_out.write_gpio(value);
 }
 
 /// Atomically drive selected GPIO 32-47 outputs high.
@@ -2544,9 +2536,7 @@ pub unsafe fn mask_write_output_hi(value: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_set_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_out_set
-        .write_gpio(mask);
+    sio().gpio_hi_out_set.write_gpio(mask);
 }
 
 /// Atomically drive selected GPIO 32-47 outputs low.
@@ -2556,9 +2546,7 @@ pub unsafe fn mask_set_hi(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_clr_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_out_clr
-        .write_gpio(mask);
+    sio().gpio_hi_out_clr.write_gpio(mask);
 }
 
 /// Atomically toggle selected GPIO 32-47 outputs.
@@ -2568,9 +2556,7 @@ pub unsafe fn mask_clr_hi(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_xor_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_out_xor
-        .write_gpio(mask);
+    sio().gpio_hi_out_xor.write_gpio(mask);
 }
 
 /// Read the SIO output-enable register for GPIO 32-47.
@@ -2582,7 +2568,7 @@ pub unsafe fn mask_xor_hi(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_output_enable_hi() -> u32 {
-    unsafe { &*crate::sio::REGS }.gpio_hi_oe.gpio()
+    sio().gpio_hi_oe.gpio()
 }
 
 /// Replace the entire SIO output-enable register for GPIO 32-47.
@@ -2592,7 +2578,7 @@ pub unsafe fn mask_output_enable_hi() -> u32 {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_write_output_enable_hi(value: u32) {
-    unsafe { &*crate::sio::REGS }.gpio_hi_oe.write_gpio(value);
+    sio().gpio_hi_oe.write_gpio(value);
 }
 
 /// Atomically enable SIO output mode for selected GPIO 32-47 pins.
@@ -2602,9 +2588,7 @@ pub unsafe fn mask_write_output_enable_hi(value: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_set_output_enable_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_oe_set
-        .write_gpio(mask);
+    sio().gpio_hi_oe_set.write_gpio(mask);
 }
 
 /// Atomically disable SIO output mode for selected GPIO 32-47 pins.
@@ -2614,9 +2598,7 @@ pub unsafe fn mask_set_output_enable_hi(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_clear_output_enable_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_oe_clr
-        .write_gpio(mask);
+    sio().gpio_hi_oe_clr.write_gpio(mask);
 }
 
 /// Atomically toggle SIO output mode for selected GPIO 32-47 pins.
@@ -2626,9 +2608,7 @@ pub unsafe fn mask_clear_output_enable_hi(mask: u32) {
 /// See the [module-level safety contract](self).
 #[inline]
 pub unsafe fn mask_toggle_output_enable_hi(mask: u32) {
-    unsafe { &*crate::sio::REGS }
-        .gpio_hi_oe_xor
-        .write_gpio(mask);
+    sio().gpio_hi_oe_xor.write_gpio(mask);
 }
 
 // ============================================================================

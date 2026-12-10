@@ -74,8 +74,8 @@
 //!   **必须在写数据和发 FIFO 之间插入 `compiler_fence`**，
 //!   否则编译器可能重排指令顺序。
 //!
-//! - 本示例使用 FIFO 的硬件语义：Core 1 的 `fifo.read()` 返回
-//!   时，Core 0 的 `fifo.write()` 已完成，形成了隐式的
+//! - 本示例使用 FIFO 的硬件语义：Core 1 的 `multicore::fifo::read()` 返回
+//!   时，Core 0 的 `multicore::fifo::write()` 已完成，形成了隐式的
 //!   happens-before 关系。但对于纯共享内存（无 FIFO），
 //!   必须显式使用 fence。
 //!
@@ -99,9 +99,9 @@ use rp2350_examples::log::*;
 
 use rp2350::clocks::ClockBuilder;
 use rp2350::main;
-use rp2350::multicore::{self, Fifo, Multicore, Stack};
+use rp2350::multicore::spinlock::Spinlock;
+use rp2350::multicore::{self, Multicore, Stack};
 use rp2350::pac::Peripherals;
-use rp2350::sio::Spinlock;
 use rp2350::timer::Timer0;
 
 // ============================================================================
@@ -232,14 +232,12 @@ fn core1_main() -> ! {
     // Core 1 不走 startup::init()，需手动开启跨核 LDREX/STREX
     rp2350::ppb::Actlr::enable_crosscore_atomics();
 
-    let fifo = unsafe { Fifo::steal() };
-
     // 握手
-    let handshake = fifo.read();
-    fifo.write(handshake);
+    let handshake = multicore::fifo::read();
+    multicore::fifo::write(handshake);
 
     loop {
-        let cmd = fifo.read();
+        let cmd = multicore::fifo::read();
 
         match cmd {
             // ----------------------------------------------------------
@@ -253,7 +251,7 @@ fn core1_main() -> ! {
 
                 compiler_fence(Ordering::SeqCst);
 
-                fifo.write(cs);
+                multicore::fifo::write(cs);
             }
 
             // ----------------------------------------------------------
@@ -272,7 +270,7 @@ fn core1_main() -> ! {
                 }
 
                 compiler_fence(Ordering::SeqCst);
-                fifo.write(RSP_DONE);
+                multicore::fifo::write(RSP_DONE);
             }
 
             // ----------------------------------------------------------
@@ -290,7 +288,7 @@ fn core1_main() -> ! {
                 }
 
                 compiler_fence(Ordering::SeqCst);
-                fifo.write(RSP_DONE);
+                multicore::fifo::write(RSP_DONE);
             }
 
             // ----------------------------------------------------------
@@ -310,17 +308,17 @@ fn core1_main() -> ! {
 
                 compiler_fence(Ordering::SeqCst);
                 // spinlock 在 _guard drop 时释放
-                fifo.write(RSP_DONE);
+                multicore::fifo::write(RSP_DONE);
             }
 
             // ----------------------------------------------------------
             // Demo 6: Atomic Release-Acquire 标志位同步
             //
-            // Core 1 不再阻塞在 fifo.read(), 而是 spin-wait
+            // Core 1 不再阻塞在 multicore::fifo::read(), 而是 spin-wait
             // 共享的 Atomic 标志位。这是"纯共享内存"同步模式。
             // ----------------------------------------------------------
             CMD_ATOMIC_FLAG_WAIT => {
-                fifo.write(RSP_DONE); // 确认进入 atomic 模式
+                multicore::fifo::write(RSP_DONE); // 确认进入 atomic 模式
 
                 // 等待 Core 0 设置 DATA_READY (Release store)
                 while !DATA_READY.load(Ordering::Acquire) {
@@ -383,22 +381,22 @@ fn core1_main() -> ! {
                 }
 
                 // 返回 sum 给 Core 0
-                fifo.write(sum);
+                multicore::fifo::write(sum);
             }
 
             // ----------------------------------------------------------
             // 回到 FIFO 模式
             // ----------------------------------------------------------
             CMD_FIFO_BACK => {
-                // 已经在 fifo.read() 循环中，无需操作
-                fifo.write(RSP_DONE);
+                // 已经在 multicore::fifo::read() 循环中，无需操作
+                multicore::fifo::write(RSP_DONE);
             }
 
             // ----------------------------------------------------------
             // 停止信号
             // ----------------------------------------------------------
             CMD_STOP => {
-                fifo.write(CMD_STOP);
+                multicore::fifo::write(CMD_STOP);
                 loop {
                     rp2350_rt::asm::wfe();
                 }
@@ -406,7 +404,7 @@ fn core1_main() -> ! {
 
             _ => {
                 // 未知命令，回显
-                fifo.write(cmd);
+                multicore::fifo::write(cmd);
             }
         }
     }
@@ -433,8 +431,7 @@ fn main() -> ! {
     // ------------------------------------------------------------------
     // 2. 启动 Core 1
     // ------------------------------------------------------------------
-    let fifo = unsafe { Fifo::steal() };
-    fifo.drain();
+    multicore::fifo::drain();
 
     let mut mc = Multicore::init(dp.PSM, dp.PPB);
 
@@ -445,8 +442,8 @@ fn main() -> ! {
 
     // 握手
     const HANDSHAKE: u32 = 0xCAFE_BABE;
-    fifo.write(HANDSHAKE);
-    let response = fifo.read();
+    multicore::fifo::write(HANDSHAKE);
+    let response = multicore::fifo::read();
     if response == HANDSHAKE {
         info!("[Core 0] Handshake OK");
     } else {
@@ -476,9 +473,9 @@ fn main() -> ! {
         compiler_fence(Ordering::SeqCst);
 
         // 通知 Core 1 读取并校验
-        fifo.write(CMD_WRITE_DONE);
+        multicore::fifo::write(CMD_WRITE_DONE);
 
-        let cs_from_core1 = fifo.read();
+        let cs_from_core1 = multicore::fifo::read();
 
         info!(
             "  Core 0 checksum: {:08x}, Core 1 checksum: {:08x}",
@@ -516,8 +513,8 @@ fn main() -> ! {
                 let cs_a = checksum_u32(buf_a);
 
                 compiler_fence(Ordering::SeqCst);
-                fifo.write(CMD_PINGPONG_A);
-                let _ = fifo.read(); // 等待 RSP_DONE
+                multicore::fifo::write(CMD_PINGPONG_A);
+                let _ = multicore::fifo::read(); // 等待 RSP_DONE
 
                 // 验证 Core 1 写入 buf_b 的结果
                 let buf_b = unsafe { &*PINGPONG.buf_b.get() };
@@ -547,8 +544,8 @@ fn main() -> ! {
                 let cs_b = checksum_u32(buf_b);
 
                 compiler_fence(Ordering::SeqCst);
-                fifo.write(CMD_PINGPONG_B);
-                let _ = fifo.read(); // 等待 RSP_DONE
+                multicore::fifo::write(CMD_PINGPONG_B);
+                let _ = multicore::fifo::read(); // 等待 RSP_DONE
 
                 let buf_a = unsafe { &*PINGPONG.buf_a.get() };
                 let mut all_ok = true;
@@ -597,7 +594,7 @@ fn main() -> ! {
 
         // 通知 Core 1 开始写入后半部分
         compiler_fence(Ordering::SeqCst);
-        fifo.write(CMD_FILL_PATTERN);
+        multicore::fifo::write(CMD_FILL_PATTERN);
 
         // Core 0 同时写入前半部分 (spinlock)
         {
@@ -613,7 +610,7 @@ fn main() -> ! {
         }
 
         // 等待 Core 1 完成
-        let _ = fifo.read(); // RSP_DONE
+        let _ = multicore::fifo::read(); // RSP_DONE
 
         // 验证整个 buffer
         let mut errors = 0u32;
@@ -682,8 +679,8 @@ fn main() -> ! {
             compiler_fence(Ordering::SeqCst);
 
             // 通知 Core 1
-            fifo.write(CMD_WRITE_DONE);
-            let cs = fifo.read();
+            multicore::fifo::write(CMD_WRITE_DONE);
+            let cs = multicore::fifo::read();
 
             if cs != expected {
                 error!(
@@ -826,8 +823,8 @@ fn main() -> ! {
     info!("--- Demo 6: Atomic Release-Acquire Flags (No FIFO) ---");
     {
         // 步骤 1: 让 Core 1 进入 Atomic 标志位 spin-wait 模式
-        fifo.write(CMD_ATOMIC_FLAG_WAIT);
-        let _ = fifo.read(); // RSP_DONE: Core 1 已就绪
+        multicore::fifo::write(CMD_ATOMIC_FLAG_WAIT);
+        let _ = multicore::fifo::read(); // RSP_DONE: Core 1 已就绪
 
         // 步骤 2: Core 0 写入数据
         let data = unsafe { &mut *SHARED_BUF.data.get() };
@@ -866,8 +863,8 @@ fn main() -> ! {
         DATA_DONE.store(false, Ordering::Relaxed);
 
         // 让 Core 1 回到 FIFO 模式
-        fifo.write(CMD_FIFO_BACK);
-        let _ = fifo.read(); // RSP_DONE
+        multicore::fifo::write(CMD_FIFO_BACK);
+        let _ = multicore::fifo::read(); // RSP_DONE
     }
     timer.delay_ms(100);
 
@@ -895,7 +892,7 @@ fn main() -> ! {
 
         // 告知 Core 1 期望的条目数，然后让 Core 1 进入 consumer 模式
         RINGBUF_TOTAL.store(total_items, Ordering::Release);
-        fifo.write(CMD_RINGBUF_CONSUME);
+        multicore::fifo::write(CMD_RINGBUF_CONSUME);
         let base_seed: u32 = 0xCAFE_0000;
         let mut expected_sum: u32 = 0;
 
@@ -927,7 +924,7 @@ fn main() -> ! {
         }
 
         // 等待 Core 1 消费完并返回 sum
-        let sum_from_core1 = fifo.read();
+        let sum_from_core1 = multicore::fifo::read();
 
         info!(
             "  Produced {} items, expected sum: {:08x}, consumer sum: {:08x}",
@@ -955,8 +952,8 @@ fn main() -> ! {
     // ======================================================================
     info!("");
     info!("[Core 0] Stopping Core 1...");
-    fifo.write(CMD_STOP);
-    let ack = fifo.read();
+    multicore::fifo::write(CMD_STOP);
+    let ack = multicore::fifo::read();
     if ack == CMD_STOP {
         info!("[Core 0] Core 1 acknowledged stop");
     }
